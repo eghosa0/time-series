@@ -252,6 +252,7 @@ class RandomWalk(TimeSerie):
         self.y = None
         self.drift = drift
         self.mu = 0.0
+        self.sigma2 = None
 
     def train(self, dataset):
         y = np.asarray(dataset, dtype=float).ravel()
@@ -281,6 +282,18 @@ class RandomWalk(TimeSerie):
     def forecast(self, h):
         steps = np.arange(1, h + 1)
         return self.y[-1] + self.mu * steps, self.sigma2 * steps
+
+    def generate(self, n_steps=100, y0=0.0, sigma=None, seed=None):
+        rng = np.random.default_rng(seed)
+        if sigma is not None:
+            std = float(sigma)
+        elif self.sigma2 is not None:
+            std = float(np.sqrt(self.sigma2))
+        else:
+            std = 1.0
+        drift_step = self.mu if self.drift else 0.0
+        eps = rng.normal(loc=drift_step, scale=std, size=n_steps)
+        return y0 + np.cumsum(eps)
 
 
 def rolling_one_step(build_model, y, n_test, z=1.96):
