@@ -1,7 +1,6 @@
 import os
 import pandas as pd
-
-FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+import yfinance as yf
 
 try:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -11,17 +10,27 @@ except NameError:
 DEFAULT_PATH = os.path.join(BASE_DIR, "data", "dataset.csv")
 
 
-# Serie usata nel progetto: GS10 = rendimento dei Treasury USA a 10 anni,
-# scadenza costante, dati mensili (media dei giorni lavorativi del mese), in %.
-def download(path=DEFAULT_PATH, series="GS10", start="2000-01-01"):
-    df = pd.read_csv(FRED_URL.format(series=series), index_col=0, parse_dates=True, na_values=".")
-    df.index.name = "date"
-    df.columns = [series]
-    df = df.loc[start:].dropna()
+def download(path=DEFAULT_PATH, ticker="IEF", start="2002-08-01"):
+    df = yf.download(ticker, start=start, interval="1mo", auto_adjust=False, progress=False)
+    if df.empty:
+        raise RuntimeError(f"Nessun dato restituito per il ticker {ticker}")
+
+    # Gestisce sia MultiIndex (comune nelle versioni recenti di yfinance) sia colonne singole
+    if isinstance(df.columns, pd.MultiIndex):
+        close = df["Close"].iloc[:, 0]
+    else:
+        close = df["Close"]
+
+    s = close.astype(float).sort_index()
+    s.index = pd.to_datetime(s.index).to_period("M").to_timestamp()
+    s.index.name = "date"
+    s.name = ticker
+
+    out = s.loc[start:].dropna().to_frame()
     path = os.path.abspath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    df.to_csv(path)
-    print(f"Salvate {len(df)} osservazioni in: {path}")
+    out.to_csv(path)
+    print(f"Salvate {len(out)} osservazioni in: {path}")
     return path
 
 
