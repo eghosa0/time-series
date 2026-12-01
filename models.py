@@ -295,6 +295,20 @@ class RandomWalk(TimeSerie):
         eps = rng.normal(loc=drift_step, scale=std, size=n_steps)
         return y0 + np.cumsum(eps)
 
+    def generate_2(self, n_steps = 100, y0=0.0, sigma=None, seed=None):
+        serie = np.array([])
+        if sigma is not None:
+            std = float(sigma)
+        elif self.sigma2 is not None:
+            std = float(np.sqrt(self.sigma2))
+        else:
+            std = 1.0
+        for i in range(n_steps):
+            y0 += self.mu + np.random.normal(0, np.sqrt(std))
+            serie = np.append(serie, y0)
+        return serie
+
+
 
 def rolling_one_step(build_model, y, n_test, z=1.96):
     """Previsioni a un passo con origine mobile sulle ultime n_test osservazioni.
