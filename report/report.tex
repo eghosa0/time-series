@@ -1,484 +1,767 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage[provide=*,italian]{babel}
 \usepackage{lmodern}
-\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage[a4paper,top=2.5cm,bottom=2.5cm,left=2.6cm,right=2.6cm,headheight=14pt]{geometry}
 \usepackage{amsmath,amssymb,bm}
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{float}
-\usepackage{xcolor}
-\usepackage[most]{tcolorbox}
-\usepackage{titlesec}
 \usepackage{enumitem}
-\usepackage{caption}
 \usepackage{array}
+\usepackage{fancyhdr}
+\usepackage[font=small,labelfont=bf,labelsep=colon]{caption}
 \usepackage[hidelinks]{hyperref}
-\graphicspath{{../}}
 
-\definecolor{titolo}{RGB}{140,24,36}
-\titleformat{\section}{\Large\bfseries\color{titolo}}{\thesection.}{0.6em}{}
-\titleformat{\subsection}{\large\bfseries}{}{0em}{}
-\titlespacing*{\section}{0pt}{1.6em}{0.9em}
-\titlespacing*{\subsection}{0pt}{1.2em}{0.6em}
-\captionsetup{font=small,labelfont=bf}
-\setlist{itemsep=0.25em}
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{0.55em}
+\graphicspath{{figures/}}
 
-\newtcolorbox{nota}[1][]{colback=titolo!5,colframe=titolo!55,boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=6pt,bottom=6pt,#1}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Regression and Time Series Models}
+\fancyhead[R]{\small Weak-Form Efficiency of US Treasuries (IEF)}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+
+\setlist{itemsep=0.3em}
 
 \begin{document}
 
-{\color{titolo}\LARGE\bfseries Un modello ARIMA per i Treasury a 10 anni}\\[0.3em]
-{\large Serie GS10 mensile, 2000-01 -- 2026-10: stazionarietà, identificazione, stima, diagnostica e previsione}
-\vspace{0.4em}\hrule\vspace{1.2em}
-
-\textbf{In sintesi.} Il livello del rendimento ha una radice unitaria; le sue variazioni mensili sono stazionarie, senza drift, e seguono un MA(1). Il modello scelto è un \textbf{ARIMA(0,\,1,\,1) senza costante} con $\hat\theta = 0{,}305$. La componente MA ha una spiegazione precisa: ogni dato è la media dei valori giornalieri del mese, e la media di un random walk produce proprio un MA(1) con $\theta \approx 0{,}27$. Il modello supera tutti i controlli sui residui tranne la normalità (code spesse) e fuori campione riduce l'errore quadratico medio del random walk di circa il 6\%.
-
-%=====================================================================
-\section{Dati e scelta della trasformazione}
-
-\textbf{La serie.} GS10 (FRED) è il rendimento dei titoli di Stato USA a 10 anni a scadenza costante, in punti percentuali. I dati sono mensili, da 2000-01 a 2026-10 ($T = 322$ osservazioni), e ogni valore è la \textbf{media dei giorni lavorativi} del mese. Il tasso parte da 6{,}66\% nel 2000, tocca il minimo di 0{,}62\% a luglio 2020 e chiude a 5{,}13\%.
-
-Notazione: $y_t$ è il livello del rendimento (in \%), $\Delta y_t = y_t - y_{t-1}$ la sua variazione mensile (in punti percentuali).
-
-\begin{figure}[H]
+%======================================================================
+\begin{titlepage}
 \centering
-\includegraphics[width=0.92\textwidth]{figures/serie.png}
-\caption{Livello di GS10 e variazioni mensili.}
-\end{figure}
+\vspace*{3cm}
+{\large\textsc{Regression and Time Series Models}}\\[0.8em]
+{\normalsize Master's Degree Programme -- Group Project}
 
-\subsection{Livelli o logaritmi?}
+\vspace{3.5cm}
+\rule{\textwidth}{0.6pt}\\[1em]
+{\LARGE\bfseries Can Past Prices Predict\\[0.3em] US Treasury Returns?}\\[0.6em]
+{\large Weak-form efficiency of the IEF bond ETF}\\[0.8em]
+\rule{\textwidth}{0.6pt}
 
-\begin{nota}
-\textbf{GS10 non è un prezzo.} È un tasso d'interesse. La differenza dei logaritmi $\Delta\log y_t$ non è un rendimento ma la variazione \emph{percentuale del tasso}: con il tasso allo 0,62\% una variazione di 0,1 punti vale il 16\%, con il tasso al 5\% vale il 2\%.
-\end{nota}
+\vspace{3cm}
+{\large\bfseries Group N members}\\[0.8em]
+{\large Name Surname}\\[0.4em]
+{\large Name Surname}\\[0.4em]
+{\large Name Surname}
 
-Il corso non tratta modelli per la varianza che cambia nel tempo (GARCH), quindi conviene lavorare con la trasformazione che ha la \textbf{varianza più stabile}. La tabella confronta le due possibili serie di differenze in quattro sottoperiodi.
+\vfill
+{\large 3 December 2026}
+\end{titlepage}
+
+%======================================================================
+\setcounter{page}{1}
+\noindent\textbf{\large Declaration of AI Use}\\[0.3em]
+We used AI tools to help review and extend the Python code, to draft parts of the explanations, to produce the figures and to build and format the \LaTeX{} file. All numerical results come from running the project notebook, and the custom implementations of the tests and of the ARMA estimator were cross-checked against the \texttt{statsmodels} library (Section~\ref{sec:check}). The authors reviewed the whole manuscript and take full responsibility for its content.
+
+\newpage
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Introduction and dataset}
+
+The goal of this project is to test the \emph{weak form of market efficiency} on US Treasury bonds with 7 to 10 years to maturity: can past prices help to forecast future returns? If the market is efficient, the log-price follows a random walk and the returns cannot be predicted from their own past. We test this hypothesis on the prices (unit root) and on the returns (autocorrelation, ARMA identification), we check whether any model forecasts better than the random walk out of sample, and we ask whether a trading rule based on past prices could have beaten the strategy implied by the best model, validating the answer with Monte Carlo simulations.
+
+The data are monthly prices of the iShares 7--10 Year Treasury Bond ETF (ticker IEF) downloaded from Yahoo Finance.
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lccc}
+\begin{tabular}{lll}
 \toprule
-Periodo & Livello medio (\%) & sd di $\Delta y_t$ (p.p.) & sd di $\Delta\log y_t$ \\
+Variable & Type & Description \\
 \midrule
-2000--2007 & $4{,}69$ & $0{,}218$ & $0{,}049$ \\
-2008--2014 & $2{,}80$ & $0{,}234$ & $0{,}085$ \\
-2015--2021 & $1{,}96$ & $0{,}168$ & $0{,}108$ \\
-2022--2026 & $3{,}97$ & $0{,}223$ & $0{,}067$ \\
-\midrule
-Rapporto max/min & & $1{,}40$ & $2{,}23$ \\
+\texttt{date} & monthly & First day of the month, Aug 2002 -- Nov 2026 ($292$ prices) \\
+\texttt{close} & continuous & Closing price at the end of the month (USD) \\
+\texttt{adj\_close} & continuous & Close adjusted for distributions, coupons reinvested (USD) \\
 \bottomrule
 \end{tabular}
-\caption{Deviazione standard delle variazioni per sottoperiodo.}
+\caption{Variables of the dataset.}
 \end{table}
 
-In punti percentuali la deviazione standard resta tra circa 0,17 e 0,23; in logaritmi più che raddoppia negli anni dei tassi vicini allo zero (figura~\ref{fig:var}). \textbf{Il modello è quindi costruito sui livelli.}
+Two incomplete months were removed: July 2002, when the fund started trading, and December 2026, which was still in progress at the time of the download. The adjusted close rises from 41.24 to 91.63 dollars (Figure~\ref{fig:series}).
+
+Throughout the report we use the notation of the course,
+\begin{equation}
+p_t = 100\,\ln P_t, \qquad r_t = p_t - p_{t-1},
+\end{equation}
+so that $r_t$ is the monthly log-return in percent ($T = 291$ returns). The analysis was carried out in Python with our own implementation of the tests, of the ARMA estimator and of the forecasting and simulation routines; the results were double-checked with \texttt{statsmodels} (Section~\ref{sec:check}).
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.85\textwidth]{figures/varianza_mobile.png}
-\caption{Deviazione standard mobile a 36 mesi, divisa per la sua media: i logaritmi amplificano la variabilità quando i tassi sono bassi.}
-\label{fig:var}
+\includegraphics[width=0.85\textwidth]{series.png}
+\caption{IEF adjusted close (top), log-price (middle) and monthly log-returns (bottom).}
+\label{fig:series}
 \end{figure}
 
-\textbf{Distribuzione.} Le variazioni mensili hanno media $-0{,}0048$, deviazione standard $0{,}213$, asimmetria $-0{,}22$ e curtosi $5{,}45$: code più spesse di una normale (mesi estremi come fine 2008 e il 2022).
+%======================================================================
+\section{Data and hypotheses}
 
-%=====================================================================
-\section{Stazionarietà: scelta di $d$}
+\subsection{Close or adjusted close}\label{sec:adj}
 
-\textbf{Perché due test.} ADF e KPSS hanno le ipotesi invertite e ciascuno conserva $H_0$ finché i dati non la smentiscono:
-\begin{itemize}
-\item \textbf{ADF}: $H_0$ radice unitaria. Regressione $\Delta y_t = \alpha\,(+\beta t) + \delta\,y_{t-1} + \sum_j \gamma_j \Delta y_{t-j} + e_t$, statistica $\tau = \hat\delta/SE(\hat\delta)$, si rifiuta nella \textbf{coda sinistra}. I ritardi sono scelti con l'AIC su un campione comune; i valori critici sono quelli di MacKinnon per il $T$ effettivo.
-\item \textbf{KPSS}: $H_0$ stazionarietà. Statistica $\eta = \sum_t S_t^2 / (T^2\hat\sigma^2_{LR})$, con $S_t$ somme parziali dei residui; si rifiuta nella \textbf{coda destra}. $L = \lfloor 4(T/100)^{1/4}\rfloor$ ritardi per $\hat\sigma^2_{LR}$.
-\end{itemize}
+A bond fund pays the coupons of its bonds, and on the payment day its price falls by the amount paid out. The \emph{close} ignores the payment, the \emph{adjusted close} reinvests it, so only the second measures what an investor actually earns.
 
-\textbf{Quale versione.} Sui livelli si usano sia \texttt{'c'} (media costante) sia \texttt{'ct'} (trend deterministico), perché la serie scende per vent'anni e poi risale. Sulle differenze solo \texttt{'c'}: un trend lineare nei livelli diventerebbe una costante nelle differenze.
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Series & Mean $r_t$ (\%) & Annual mean (\%) & Annual vol.\ (\%) & 100 in Nov 2026 \\
+\midrule
+Adjusted close & $0.274$ & $3.29$ & $6.63$ & $222$ \\
+Close & $0.027$ & $0.33$ & $6.59$ & $108$ \\
+\bottomrule
+\end{tabular}
+\caption{Returns with and without coupons, August 2002 -- November 2026. Annual mean $= 12\bar r$, annual volatility $= \sqrt{12}\,s$.}
+\label{tab:adj}
+\end{table}
+
+\textbf{Result.} The two series have the same volatility, but the coupons are about 90\% of the mean return (Figure~\ref{fig:adj}). With the close the drift would look like zero and we would wrongly conclude for a random walk without drift. \textbf{We therefore use the adjusted close}, i.e.\ a total-return price.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{price_vs_total_return.png}
+\caption{Value of 100 dollars invested in August 2002, with and without the coupons.}
+\label{fig:adj}
+\end{figure}
+
+\subsection{The random walk hypothesis}
+
+Under weak-form efficiency the log-price is a random walk with drift,
+\begin{equation}
+p_t = p_{t-1} + \mu + \varepsilon_t \quad\Longleftrightarrow\quad r_t = \mu + \varepsilon_t,
+\label{eq:rw}
+\end{equation}
+where $\mu$ is the expected monthly return and $\varepsilon_t$ an unpredictable shock. Following the course, the hypothesis comes in three versions of increasing generality: the shocks are independent and identically distributed (RW1), only independent (RW2), or only uncorrelated (RW3). Under RW3 the mean of $r_t$ cannot be forecast from the past, but non-linear features such as the variance still can. Equation~\eqref{eq:rw} gives the plan of the analysis: a unit root in $p_t$ (Section~\ref{sec:unit}), no autocorrelation in $r_t$ (Section~\ref{sec:returns}), an ARMA(0,0) for $r_t$ (Sections~\ref{sec:bj}--\ref{sec:diag}), no forecasting gain over the random walk (Section~\ref{sec:oos}) and no trading gain over buy and hold (Section~\ref{sec:strategy}).
+
+%======================================================================
+\section{Prices: stationarity and order of integration}\label{sec:unit}
+
+\subsection{Augmented Dickey--Fuller test}
+
+The test regression is
+\begin{equation}
+\Delta p_t = \alpha \,(+\, \beta t) + \delta\, p_{t-1} + \sum_{j=1}^{q}\gamma_j \Delta p_{t-j} + e_t,
+\end{equation}
+with $H_0: \delta = 0$ (unit root) against $H_1: \delta < 0$ (stationarity). The statistic is $\tau = \hat\delta/SE(\hat\delta)$, with the OLS standard error. Under $H_0$ the regressor $p_{t-1}$ is not stationary and $\tau$ does not follow a $t$ distribution: it is compared with the Dickey--Fuller critical values (MacKinnon response surfaces for the actual sample size) and $H_0$ is rejected in the \emph{left} tail.
+
+\textbf{Procedure of the course.} The number of lags starts at $q = 12$, as suggested for monthly data, and is reduced while the last lag is not significant ($|t(\hat\gamma_q)| \le 1.96$). The deterministic part is then chosen from the most general model: first the trend, then the constant.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llccc}
+\toprule
+Model & Coefficient & Estimate & Std.\ error & $t$ \\
+\midrule
+\texttt{'ct'} & $\alpha$ & $6.0001$ & $4.0325$ & $1.49$ \\
+ & $\beta$ (trend) & $0.0018$ & $0.0033$ & $0.56$ \\
+ & $\delta$ & $-0.0140$ & $0.0105$ & $\tau = -1.34$ \\
+\midrule
+\texttt{'c'} & $\alpha$ & $3.9820$ & $1.8032$ & $2.21$ \\
+ & $\delta$ & $-0.0087$ & $0.0042$ & $\tau = -2.06$ \\
+\bottomrule
+\end{tabular}
+\caption{ADF regressions on the log-price, $q = 0$ lags in both models (291 observations).}
+\label{tab:adfreg}
+\end{table}
+
+\textbf{Result.} No lagged difference survives the procedure, so $q = 0$. The trend is not significant ($t = 0.56$) and is dropped; in the model with a constant $\tau = -2.06$ is above the critical value $-2.87$, so \textbf{the unit root is not rejected}. Note that $-2.06$ would be ``significant'' against the normal critical value $-1.65$: using the wrong distribution would lead to the wrong conclusion. The $t$-statistic of the constant, $2.21$, is not normal either under $H_0$, which is why the drift is tested on the returns (Section~\ref{sec:drift}).
+
+\subsection{KPSS test}
+
+The KPSS test reverses the hypotheses. With $\hat e_t$ the residuals of $p_t$ on a constant (or on a constant and a trend) and $S_t = \sum_{s\le t}\hat e_s$ their partial sums,
+\begin{equation}
+\eta = \frac{\sum_{t=1}^{T} S_t^2}{T^2\,\hat\sigma^2_{LR}}, \qquad \hat\sigma^2_{LR} = \hat\gamma_0 + 2\sum_{j=1}^{L}\Big(1 - \frac{j}{L+1}\Big)\hat\gamma_j,
+\end{equation}
+with $H_0$: stationarity, rejected in the \emph{right} tail, and $L = \lfloor 4(T/100)^{1/4}\rfloor$. When ADF and KPSS agree the conclusion is robust.
+
+\subsection{Results}
 
 \begin{table}[H]
 \centering
 \small
 \begin{tabular}{llcccl|ccl}
 \toprule
-Serie & Vers. & ADF $\tau$ & lag & crit.\ 5\% & ADF dice & KPSS $\eta$ & crit.\ 5\% & KPSS dice \\
+Series & Version & ADF $\tau$ & lags & 5\% crit. & ADF & KPSS $\eta$ & 5\% crit. & KPSS \\
 \midrule
-$y_t$ & \texttt{'c'} & $-2{,}19$ & 2 & $-2{,}87$ & radice unitaria & $2{,}073$ & $0{,}463$ & non stazionaria \\
-$y_t$ & \texttt{'ct'} & $-1{,}45$ & 2 & $-3{,}42$ & radice unitaria & $0{,}862$ & $0{,}146$ & non stazionaria \\
-$\Delta y_t$ & \texttt{'c'} & $-12{,}36$ & 1 & $-2{,}87$ & stazionaria & $0{,}420$ & $0{,}463$ & stazionaria \\
+$p_t$ & \texttt{'c'} & $-2.06$ & 0 & $-2.87$ & unit root & $4.383$ & $0.463$ & non-stationary \\
+$p_t$ & \texttt{'ct'} & $-1.34$ & 0 & $-3.43$ & unit root & $1.016$ & $0.146$ & non-stationary \\
+$r_t$ & \texttt{'c'} & $-16.82$ & 0 & $-2.87$ & stationary & $0.365$ & $0.463$ & stationary \\
 \bottomrule
 \end{tabular}
-\caption{Test di stazionarietà. ADF: rifiuto se $\tau <$ critico. KPSS: rifiuto se $\eta >$ critico.}
+\caption{Stationarity tests. ADF: reject if $\tau$ is below the critical value. KPSS: reject if $\eta$ is above it.}
+\label{tab:unit}
 \end{table}
 
-I due test concordano: \textbf{il livello ha una radice unitaria, le variazioni sono stazionarie}. Quindi $d = 1$, e una seconda differenza non serve.
+In both versions the ADF does not reject the unit root in the log-price and the KPSS rejects its stationarity: \textbf{the log-price is non-stationary}. On the returns the ADF strongly rejects the unit root and the KPSS does not reject stationarity: \textbf{the returns are stationary}. Hence $p_t$ is integrated of order one and the analysis continues on $r_t$.
 
-\subsection{Drift}
+\subsection{The random walk as an AR(1) with unit root}\label{sec:drift}
 
-Con $d = 1$ la costante del modello è il drift, la variazione media mensile. Il t-test sulla media di $\Delta y_t$ con errori standard di Newey-West (necessari perché $\Delta y_t$ è autocorrelata) dà $t = -0{,}36$, p-value $0{,}72$: \textbf{drift non significativo}, quindi il modello non ha costante.
-
-\begin{nota}
-\textbf{Perché il trend non si testa sui livelli.} La regressione $y_t = a + bt + u_t$ darebbe $t = -3{,}41$, apparentemente significativo. Ma con una radice unitaria quel $t$ non segue la normale ed è gonfiato (regressione spuria). Per questo, dopo un ADF che non rifiuta, il drift si testa sulle differenze.
-\end{nota}
-
-%=====================================================================
-\section{C'è qualcosa da modellare?}
-
-Se $\Delta y_t$ fosse rumore bianco il modello migliore sarebbe il random walk, $\hat y_{T+1} = y_T$. Il test di \textbf{Ljung-Box},
-\[
-Q = T(T+2)\sum_{k=1}^{m}\frac{\hat\rho_k^2}{T-k} \sim \chi^2_{m},
-\]
-con $m$ gradi di libertà perché non è stato stimato nessun parametro ARMA, rifiuta:
+In our code the random walk is not a separate model: it is the AR(1) $p_t = c + \phi\, p_{t-1} + \varepsilon_t$ with $\phi$ fixed to 1, so that only the drift $c = \mu$ and $\sigma^2$ are estimated (\texttt{ARMA.random\_walk()} in \texttt{models.py}).
 
 \begin{table}[H]
 \centering
-\begin{tabular}{cccccl}
+\begin{tabular}{lcccccc}
 \toprule
-$m$ & g.d.l. & $Q$ & crit.\ 5\% & p-value & Esito \\
+Series & $\hat\mu$ & Std.\ error & $z$ & $p$-value & HAC $t$ & $\hat\sigma$ \\
 \midrule
-6 & 6 & $22{,}76$ & $12{,}59$ & $0{,}0009$ & autocorrelazione \\
-12 & 12 & $27{,}45$ & $21{,}03$ & $0{,}0067$ & autocorrelazione \\
+Adjusted close & $0.2743$ & $0.1122$ & $2.44$ & $0.015$ & $2.55$ & $1.915$ \\
+Close & $0.0274$ & $0.1116$ & $0.25$ & $0.806$ & $0.26$ & $1.903$ \\
 \bottomrule
 \end{tabular}
-\caption{Ljung-Box sulle variazioni mensili.}
+\caption{Random walk with drift estimated on the log-price. HAC: Newey--West standard error with $L = 5$ lags.}
+\label{tab:drift}
 \end{table}
 
-Le variazioni sono autocorrelate. Il Durbin-Watson dei residui del random walk (che sono proprio le $\Delta y_t$) vale $1{,}514$, cioè $\hat\rho_1 \approx 1 - d/2 = 0{,}24$.
-
-%=====================================================================
-\section{Identificazione: ACF e PACF}
-
-\begin{itemize}
-\item \textbf{ACF} con bande di \textbf{Bartlett}: al ritardo $k$ la banda è $\pm1{,}96\sqrt{(1 + 2\sum_{j<k}\hat\rho_j^2)/T}$, il test di $H_0$: MA($k-1$).
-\item \textbf{PACF} con banda $\pm 1{,}96/\sqrt T = \pm0{,}109$, il test di $H_0$: AR($k-1$).
-\item Il suggerimento è il \textbf{primo ritardo non significativo meno uno}: è lì che la funzione "si interrompe".
-\end{itemize}
+\textbf{Result.} With the adjusted close the drift is $0.274\%$ per month, about $3.3\%$ a year, and \textbf{significant} both with the classical and with the robust standard error. With the plain close it is $0.03\%$ and not significant: \textbf{the drift is the coupon income}. Figure~\ref{fig:rw} compares the observed log-price with 40 random walks simulated from the fitted model: IEF looks like one more draw, and the 95\% band $\hat\mu t \pm 1.96\,\hat\sigma\sqrt t$ widens with the square root of time because $\mathrm{Var}(p_t - p_0) = t\sigma^2$.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.49\textwidth]{figures/acf_dy.png}\hfill
-\includegraphics[width=0.49\textwidth]{figures/pacf_dy.png}
-\caption{ACF (bande di Bartlett) e PACF di $\Delta y_t$.}
+\includegraphics[width=0.85\textwidth]{rw_simulated.png}
+\caption{Observed log-price and 40 random walks simulated from the fitted model.}
+\label{fig:rw}
+\end{figure}
+
+%======================================================================
+\section{Returns}\label{sec:returns}
+
+\subsection{Distribution}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcc}
+\toprule
+Statistic & Value & Test ($p$-value) \\
+\midrule
+Mean (\%) & $0.274$ & \\
+Standard deviation (\%) & $1.915$ & \\
+Minimum (\%) & $-5.15$ (July 2003) & \\
+Maximum (\%) & $7.47$ (November 2008) & \\
+Annual mean / volatility (\%) & $3.29$ / $6.63$ & \\
+Skewness $S$ & $0.030$ & $z = 0.21$ ($0.836$) \\
+Kurtosis $K$ & $3.614$ & $z = 2.14$ ($0.033$) \\
+Jarque--Bera & $4.61$ & $\chi^2_2$ ($0.100$) \\
+\bottomrule
+\end{tabular}
+\caption{Descriptive statistics and normality tests for $r_t$. $z_S = S/\sqrt{6/T}$, $z_K = (K-3)/\sqrt{24/T}$.}
+\label{tab:desc}
+\end{table}
+
+The Jarque--Bera statistic combines the two moments,
+\begin{equation}
+\mathrm{JB} = \frac{T}{6}\Big(S^2 + \frac{(K-3)^2}{4}\Big) \;\sim\; \chi^2_2 \ \text{under } H_0.
+\end{equation}
+
+\textbf{Result.} The returns are symmetric; the kurtosis is slightly above 3 and significant at 5\%, so the tails are a little heavier than the normal ones (Figure~\ref{fig:dist}). The joint test does not reject normality at 5\% ($p = 0.10$).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{distribution.png}
+\caption{Histogram of $r_t$ with the normal density with the same mean and variance (left) and normal Q--Q plot (right).}
+\label{fig:dist}
+\end{figure}
+
+\subsection{Is there anything to model?}
+
+If $r_t$ is white noise, the best forecast of $p_{T+1}$ is $p_T + \hat\mu$ and no ARMA model is needed. We use the Ljung--Box test,
+\begin{equation}
+Q = T(T+2)\sum_{k=1}^{m}\frac{\hat\rho_k^2}{T-k} \;\sim\; \chi^2_{m} \ \text{under } H_0,
+\end{equation}
+with $m$ degrees of freedom because no ARMA parameter has been estimated yet. The weights $1/(T-k)$ correct the variance of $\hat\rho_k$ in a finite sample, so that the statistic is closer to its $\chi^2$ limit than the Box--Pierce $T\sum\hat\rho_k^2$.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccccl}
+\toprule
+Series & $m$ & d.f. & $Q$ & 5\% crit. & $p$-value & Decision (5\%) \\
+\midrule
+$p_t$ & 6 & 6 & $1650.54$ & $12.59$ & $< 0.001$ & reject $H_0$ \\
+$r_t$ & 6 & 6 & $2.85$ & $12.59$ & $0.8273$ & do not reject $H_0$ \\
+$r_t$ & 12 & 12 & $8.05$ & $21.03$ & $0.7814$ & do not reject $H_0$ \\
+$r_t$ & 24 & 24 & $16.49$ & $36.42$ & $0.8697$ & do not reject $H_0$ \\
+\midrule
+$r_t$, last 60 months & 6 & 6 & $4.93$ & $12.59$ & $0.5528$ & do not reject $H_0$ \\
+$r_t$, last 60 months & 12 & 12 & $11.66$ & $21.03$ & $0.4731$ & do not reject $H_0$ \\
+\bottomrule
+\end{tabular}
+\caption{Ljung--Box test on the log-price and on the returns. On $p_t$ the test rejects for every $m$.}
+\label{tab:lb}
+\end{table}
+
+\textbf{Result.} The log-price is strongly autocorrelated, as expected for a random walk. The returns are not: the $p$-values are between $0.78$ and $0.87$, and the test does not reject on the last five years either, so the result does not depend on the early part of the sample. \textbf{The returns are white noise.}
+
+\subsection{ACF and PACF}
+
+For the ACF we use Bartlett bands: at lag $k$ the band is $\pm 1.96\sqrt{(1 + 2\sum_{j<k}\hat\rho_j^2)/T}$, which tests $H_0$: MA($k-1$). For the PACF the band is $\pm 1.96/\sqrt{T} = \pm0.115$, which tests $H_0$: AR($k-1$). The suggested order is the \emph{first non-significant lag minus one}, the point where the function cuts off.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{acf_returns.png}\hfill
+\includegraphics[width=0.49\textwidth]{pacf_returns.png}
+\caption{ACF with Bartlett bands (left) and PACF (right) of $r_t$.}
+\label{fig:acf}
 \end{figure}
 
 \begin{table}[H]
 \centering
 \begin{tabular}{lcccccc}
 \toprule
-Ritardo & 1 & 2 & 3 & 4 & 5 & 6 \\
+Lag & 1 & 2 & 3 & 4 & 5 & 6 \\
 \midrule
-ACF & $0{,}242$ & $-0{,}055$ & $-0{,}004$ & $-0{,}042$ & $-0{,}072$ & $-0{,}042$ \\
-PACF & $0{,}242$ & $-0{,}120$ & $0{,}042$ & $-0{,}064$ & $-0{,}045$ & $-0{,}021$ \\
+ACF & $0.015$ & $-0.083$ & $0.003$ & $0.025$ & $-0.037$ & $-0.021$ \\
+PACF & $0.015$ & $-0.084$ & $0.006$ & $0.020$ & $-0.039$ & $-0.015$ \\
 \bottomrule
 \end{tabular}
+\caption{Sample autocorrelations of $r_t$. The largest value over 24 lags is $0.083$ in absolute value.}
 \end{table}
 
-L'ACF ha una sola barra significativa, al ritardo 1, e poi si interrompe: la firma di un \textbf{MA(1)}. La PACF decresce con segno alterno (0,24 e poi $-0{,}12$), come in un MA(1) con $\theta > 0$; presa alla lettera suggerisce anche un AR(2). Inoltre $\hat\rho_1 > 0$: la differenza non è eccessiva (con una differenza di troppo $\hat\rho_1$ sarebbe vicino a $-0{,}5$).
+\textbf{Interpretation.} No bar of the ACF or of the PACF leaves its band in the first 24 lags (Figure~\ref{fig:acf}): both functions cut off at lag 0 and suggest $p = q = 0$. Looking at 24 lags, each with a 5\% probability of falling outside the bands by chance, about one spurious bar would be expected; none appears.
 
-\begin{nota}
-\textbf{Perché non "l'ultimo ritardo significativo".} Su 20 ritardi, ciascuno con il 5\% di probabilità di uscire dalle bande per caso, la probabilità che almeno uno esca è $1 - 0{,}95^{20} \approx 64\%$. La regola della versione precedente aveva preso una barra casuale al ritardo 15 e portato a un ARMA(15,\,1).
-\end{nota}
+\subsection{Squared returns and volatility clusters}\label{sec:vol}
 
-\subsection{Da dove viene l'MA(1): la media mensile}
-
-Supponiamo che il tasso \emph{giornaliero} sia un random walk, $x_s = x_{s-1} + u_s$ con shock indipendenti di varianza $\sigma_u^2$, e che il dato mensile sia la media degli $M$ giorni del mese, $A_k = \frac1M\sum_{i=1}^M x_{(k-1)M+i}$.
-
-\textbf{Peso di ogni shock.} Lo shock del giorno $i$ del mese $k$ sposta tutti i valori successivi. Nella media del mese $k$ entra in $M - i + 1$ giorni su $M$; nella media del mese $k+1$ in tutti. Nelle variazioni $\Delta A_k = A_k - A_{k-1}$ e $\Delta A_{k+1} = A_{k+1} - A_k$ pesa quindi
-\[
-\text{in } \Delta A_k:\ \frac{M-i+1}{M}, \qquad \text{in } \Delta A_{k+1}:\ 1 - \frac{M-i+1}{M} = \frac{i-1}{M}.
-\]
-
-\textbf{Covarianza.} $\Delta A_k$ e $\Delta A_{k+1}$ condividono solo gli shock del mese $k$. Con $j = i - 1$:
-\[
-Cov(\Delta A_k, \Delta A_{k+1}) = \frac{\sigma_u^2}{M^2}\sum_{j=0}^{M-1} (M - j)\,j = \frac{\sigma_u^2}{M^2}\cdot\frac{M(M^2-1)}{6}.
-\]
-\textbf{Varianza.} $\Delta A_k$ contiene gli shock del mese $k-1$ con pesi $j/M$ e quelli del mese $k$ con pesi $(M-j)/M$:
-\[
-Var(\Delta A_k) = \frac{\sigma_u^2}{M^2}\left[\sum_{j=0}^{M-1} j^2 + \sum_{j=1}^{M} j^2\right] = \frac{\sigma_u^2}{M^2}\cdot\frac{M(4M^2+2)}{6}.
-\]
-\textbf{Autocorrelazione.}
-\[
-\rho_1 = \frac{M^2 - 1}{2(2M^2+1)} \;\xrightarrow{M\to\infty}\; \frac14, \qquad \rho_k = 0 \ \text{per } k \ge 2,
-\]
-perché due variazioni distanti due mesi non hanno shock in comune. Con $M = 21$ giorni lavorativi $\rho_1 = 0{,}249$. Un'autocorrelazione solo al primo ritardo è esattamente un MA(1), e il suo $\theta$ risolve
-\[
-\frac{\theta}{1+\theta^2} = \frac14 \;\Rightarrow\; \theta^2 - 4\theta + 1 = 0 \;\Rightarrow\; \theta = 2 - \sqrt3 \approx 0{,}268.
-\]
-L'autocorrelazione osservata ($\hat\rho_1 = 0{,}242$) è molto vicina a $1/4$ (Working, 1960).
-
-%=====================================================================
-\section{Selezione dell'ordine: AIC e BIC}
-
-Tutti gli ARMA($p$, $q$) con $p, q \le 3$ su $\Delta y_t$ senza costante, più l'ARMA(15,\,1) della versione precedente, confrontati \textbf{sulle stesse osservazioni} (scartate le prime 16):
-\[
-AIC = \log\frac{RSS}{n} + \frac{2k}{n}, \qquad BIC = \log\frac{RSS}{n} + \frac{k\log n}{n}.
-\]
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lccc}
-\toprule
-Modello per $\Delta y_t$ & $k$ & AIC & BIC \\
-\midrule
-ARMA(0, 1) & 1 & $-3{,}1951$ & $-3{,}1829$ \\
-ARMA(0, 2) & 2 & $-3{,}1942$ & $-3{,}1698$ \\
-ARMA(1, 1) & 2 & $-3{,}1883$ & $-3{,}1639$ \\
-ARMA(2, 0) & 2 & $-3{,}1879$ & $-3{,}1635$ \\
-ARMA(1, 0) & 1 & $-3{,}1745$ & $-3{,}1623$ \\
-ARMA(1, 2) & 3 & $-3{,}1884$ & $-3{,}1518$ \\
-\midrule
-ARMA(15, 1) & 16 & $-3{,}1201$ & $-2{,}9250$ \\
-\bottomrule
-\end{tabular}
-\caption{I sei modelli con il BIC più basso e l'ARMA(15,\,1) (17° su 17).}
-\end{table}
-
-L'\textbf{MA(1)} ha sia il BIC sia l'AIC più bassi. I modelli vicini aggiungono un parametro senza migliorare abbastanza l'adattamento; l'ARMA(15,\,1) usa 16 parametri per descrivere quello che un solo $\theta$ descrive già. Modello scelto:
-\[
-\boxed{\Delta y_t = \varepsilon_t + \theta\,\varepsilon_{t-1}} \qquad \text{cioè ARIMA(0,\,1,\,1) senza costante.}
-\]
-
-%=====================================================================
-\section{Stima e controllo del coefficiente}
-
-\textbf{Hannan-Rissanen.} Gli shock $\varepsilon_{t-1}$ non si osservano, quindi non si può stimare $\theta$ con un OLS diretto. Si procede in due passi:
-\begin{enumerate}
-\item si stima con OLS un AR lungo, di ordine $\lfloor(\log T)^2\rfloor$, e i suoi residui $\tilde\varepsilon_t$ fanno da stima degli shock;
-\item si stima con OLS $\Delta y_t = \theta\,\tilde\varepsilon_{t-1} + e_t$; l'errore standard viene da $\hat\sigma^2(X'X)^{-1}$.
-\end{enumerate}
-Gli shock del modello finale si ricostruiscono poi in modo ricorsivo: $\hat\varepsilon_t = \Delta y_t - \hat\theta\,\hat\varepsilon_{t-1}$.
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lc}
-\toprule
-$\hat\theta$ & $0{,}3053$ \\
-$SE(\hat\theta)$ & $0{,}0621$ \\
-$t$ & $4{,}92$ \quad (p-value $< 10^{-5}$) \\
-$\hat\sigma$ (p.p.) & $0{,}2054$ \\
-Radice di $1 + \hat\theta z$ & $|z| = 3{,}28$ \\
-\midrule
-$H_0$: $\theta = 2 - \sqrt3 = 0{,}2679$ & $z = 0{,}60$, p-value $0{,}55$ \\
-\bottomrule
-\end{tabular}
-\caption{Stima dell'ARIMA(0,\,1,\,1).}
-\end{table}
-
-\begin{itemize}
-\item $\hat\theta$ è molto significativo: la componente MA è reale.
-\item La radice MA è fuori dal cerchio unitario: il modello è \textbf{invertibile}, quindi gli shock passati si ricostruiscono dai dati e la rappresentazione è unica.
-\item $H_0$: $\theta = 2-\sqrt3$ \textbf{non è rifiutata}: la dinamica stimata è compatibile con quella prodotta dalla sola media mensile di un random walk giornaliero.
-\end{itemize}
-
-%=====================================================================
-\section{Diagnostica dei residui}
-
-Se il modello è corretto, i residui sono rumore bianco. Il Ljung-Box sui residui ha $m - p - q = m - 1$ gradi di libertà: il parametro stimato rende i residui "più bianchi" del caso e ne consuma uno.
+The absence of autocorrelation does not imply independence. The Ljung--Box test on the squared deviations $(r_t - \bar r)^2$ checks whether large moves are followed by large moves.
 
 \begin{table}[H]
 \centering
 \begin{tabular}{cccccl}
 \toprule
-$m$ & g.d.l. & $Q$ & crit.\ 5\% & p-value & Esito \\
+$m$ & d.f. & $Q$ & 5\% crit. & $p$-value & Decision (5\%) \\
 \midrule
-6 & 5 & $2{,}98$ & $11{,}07$ & $0{,}704$ & rumore bianco \\
-12 & 11 & $7{,}07$ & $19{,}68$ & $0{,}793$ & rumore bianco \\
-24 & 23 & $13{,}95$ & $35{,}17$ & $0{,}928$ & rumore bianco \\
+6 & 6 & $17.59$ & $12.59$ & $0.0073$ & reject $H_0$ \\
+12 & 12 & $28.96$ & $21.03$ & $0.0040$ & reject $H_0$ \\
+24 & 24 & $39.41$ & $36.42$ & $0.0247$ & reject $H_0$ \\
 \bottomrule
 \end{tabular}
-\caption{Ljung-Box sui residui dell'ARIMA(0,\,1,\,1).}
+\caption{Ljung--Box test on the squared returns.}
+\label{tab:lbsq}
+\end{table}
+
+\textbf{Result.} The squared returns are autocorrelated: volatility comes in clusters. The 36-month rolling standard deviation moves between 1.3\% and 2.7\% a month, with its highest values in the windows that contain 2008--2011 and 2022--2024 (Figure~\ref{fig:rolling}). The returns are therefore \textbf{uncorrelated but not independent}: the data support the RW3 version of the random walk. Since time-varying variance models (GARCH) are outside the scope of the course, we only record the fact and check its consequences on the forecast intervals (Sections~\ref{sec:oos} and~\ref{sec:mcfc}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{rolling.png}
+\caption{36-month rolling mean and standard deviation of $r_t$.}
+\label{fig:rolling}
+\end{figure}
+
+%======================================================================
+\section{Box--Jenkins: identification and estimation}\label{sec:bj}
+
+\subsection{Order selection}
+
+Even if the tests point to white noise, we follow the full Box--Jenkins procedure. All ARMA($p$, $q$) models for $r_t$ with a constant and $p, q \le 3$ are estimated \emph{on the same observations} (the first three are used as initial values) and compared with
+\begin{equation}
+\mathrm{AIC} = -\frac{2}{T}\ln L + \frac{2k}{T}, \qquad \mathrm{BIC} = -\frac{2}{T}\ln L + \frac{k\ln T}{T}, \qquad \mathrm{HQ} = -\frac{2}{T}\ln L + \frac{2k\ln\ln T}{T},
+\end{equation}
+where $k$ counts the estimated parameters including $\sigma^2$.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Model for $r_t$ & $k$ & AIC & BIC & HQ \\
+\midrule
+\textbf{ARMA(0,\,0)} & 2 & $\mathbf{4.1385}$ & $\mathbf{4.1640}$ & $\mathbf{4.1487}$ \\
+ARMA(0,\,1) & 3 & $4.1448$ & $4.1829$ & $4.1601$ \\
+ARMA(1,\,0) & 3 & $4.1452$ & $4.1833$ & $4.1605$ \\
+ARMA(1,\,1) & 4 & $4.1411$ & $4.1919$ & $4.1615$ \\
+ARMA(2,\,0) & 4 & $4.1461$ & $4.1970$ & $4.1665$ \\
+ARMA(0,\,2) & 4 & $4.1465$ & $4.1973$ & $4.1669$ \\
+\bottomrule
+\end{tabular}
+\caption{The six models with the lowest BIC, out of 16.}
+\label{tab:ic}
 \end{table}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{figures/residui.png}\\
-\includegraphics[width=0.62\textwidth]{figures/acf_residui.png}
-\caption{Residui, Q-Q plot e ACF dei residui.}
+\includegraphics[width=0.95\textwidth]{ic_heatmap.png}
+\caption{AIC, BIC and HQ for every ARMA($p$, $q$); the red box marks the minimum.}
 \end{figure}
 
+\textbf{Result.} The \textbf{ARMA(0,\,0)} has the lowest value of all three criteria. In terms of $p_t$ it is exactly the random walk with drift~\eqref{eq:rw}.
+
+\subsection{Estimation}
+
+The parameters are estimated by \emph{conditional maximum likelihood}: the one-step errors are computed recursively,
+\begin{equation}
+e_t = r_t - c - \sum_{i=1}^{p}\phi_i r_{t-i} - \sum_{j=1}^{q}\theta_j e_{t-j},
+\end{equation}
+with the pre-sample errors set to zero, and $\sum e_t^2$ is minimised numerically starting from the Hannan--Rissanen estimates. For a pure AR model this is ordinary least squares. The standard errors come from $\hat\sigma^2(\mathbf{J}'\mathbf{J})^{-1}$, where $\mathbf{J}$ is the Jacobian of the errors.
+
+To be sure that nothing is missed, we estimate the closest alternatives to the selected model on a common sample.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+ & White noise & AR(1) & MA(1) & ARMA(1,\,1) \\
+\midrule
+$c$ ($p$-value) & $0.2622$ ($0.019$) & $0.2581$ ($0.023$) & $0.2621$ ($0.022$) & $0.3128$ ($0.101$) \\
+$\phi_1$ ($p$-value) & & $0.0149$ ($0.799$) & & $-0.1853$ ($0.698$) \\
+$\theta_1$ ($p$-value) & & & $0.0238$ ($0.686$) & $0.2200$ ($0.645$) \\
+smallest $|$AR root$|$ & & $66.94$ & & $5.40$ \\
+smallest $|$MA root$|$ & & & $41.94$ & $4.55$ \\
+$\hat\sigma^2$ & $3.6362$ & $3.6480$ & $3.6471$ & $3.6547$ \\
+BIC & $\mathbf{4.1645}$ & $4.1838$ & $4.1835$ & $4.2017$ \\
+\bottomrule
+\end{tabular}
+\caption{Candidate models estimated on the same 290 observations.}
+\label{tab:models}
+\end{table}
+
+\textbf{Interpretation.}
 \begin{itemize}
-\item \textbf{Autocorrelazione}: nessun rifiuto per $m = 6, 12, 24$, e nell'ACF dei residui nessuna barra supera $0{,}071$. Un solo parametro ha eliminato l'autocorrelazione presente in $\Delta y_t$ (il DW passa da $1{,}51$ a $2{,}05$).
-\item \textbf{Normalità}: Jarque-Bera
-\(
-JB = \frac{T}{6}\left(S^2 + \frac{(K-3)^2}{4}\right) = 64{,}5
-\)
-con $S = -0{,}24$ e $K = 5{,}15$: normalità rifiutata per le code spesse (visibili alle estremità del Q-Q plot). Stime e previsioni puntuali restano valide; gli intervalli basati sulla normale vanno verificati fuori campione (sezione~\ref{sec:oos}).
+\item In the AR(1) and in the MA(1) the dynamic coefficient is about $0.02$ and far from significant: the extra parameter only adds estimation error, and $\hat\sigma^2$ does not fall.
+\item The ARMA(1,\,1) has two coefficients of similar size and opposite sign, and its AR and MA roots ($5.40$ and $4.55$) are close to each other. The factors $(1 - \phi L)$ and $(1 + \theta L)$ almost cancel and the model reduces to white noise: its parameters are not identified.
+\item The instability confirms it: dropping two more observations at the start, the estimates jump to $\hat\phi = -0.624$ and $\hat\theta = 0.657$, both ``significant'' at 5\%, with the same near cancellation. A model whose coefficients change this much with two observations does not describe a real dynamic.
 \end{itemize}
+\textbf{The selected model is the ARMA(0,\,0) with constant}, $r_t = \mu + \varepsilon_t$.
 
-\begin{nota}
-\textbf{Perché non il Durbin-Watson.} Il DW (con $d_L$, $d_U$ tabulati) vale per regressioni senza dinamica stimata e la versione precedente usava le soglie per $T \approx 100$. Con un modello ARMA si usa il Ljung-Box: il DW è riportato solo come indicazione, $d \approx 2(1-\hat\rho_1)$.
-\end{nota}
+%======================================================================
+\section{Diagnostic checks}\label{sec:diag}
 
-%=====================================================================
-\section{Stabilità del parametro}
+\subsection{Residuals}
 
-Il modello è stimato separatamente sulle due metà del campione e i coefficienti sono confrontati con $z = (\hat\theta_1 - \hat\theta_2)/\sqrt{SE_1^2 + SE_2^2}$.
+If the model is correct its residuals are white noise. With $p = q = 0$ no dynamic parameter is estimated, so the Ljung--Box test on the residuals keeps $m - p - q = m$ degrees of freedom.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccl}
+\toprule
+Test & $m$ & Statistic & $p$-value & Decision (5\%) \\
+\midrule
+Ljung--Box, residuals & 6 & $2.79$ & $0.8353$ & do not reject $H_0$ \\
+Ljung--Box, residuals & 12 & $6.81$ & $0.8699$ & do not reject $H_0$ \\
+Ljung--Box, residuals & 24 & $14.75$ & $0.9279$ & do not reject $H_0$ \\
+\midrule
+Ljung--Box, squared residuals & 6 & $17.91$ & $0.0065$ & reject $H_0$ \\
+Ljung--Box, squared residuals & 12 & $27.74$ & $0.0060$ & reject $H_0$ \\
+Ljung--Box, squared residuals & 24 & $37.78$ & $0.0365$ & reject $H_0$ \\
+\midrule
+Jarque--Bera & & $5.10$ & $0.0783$ & do not reject $H_0$ \\
+\bottomrule
+\end{tabular}
+\caption{Diagnostic tests on the residuals of the ARMA(0,\,0).}
+\label{tab:diag}
+\end{table}
+
+\textbf{Result.} The residuals show no autocorrelation (Figure~\ref{fig:res}) and normality is not rejected. Only the squared residuals are autocorrelated: the model describes the mean correctly, and what is left is the volatility clustering of Section~\ref{sec:vol}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{residuals.png}
+\caption{ACF of the residuals (left) and of the squared residuals (right), with Bartlett bands.}
+\label{fig:res}
+\end{figure}
+
+\subsection{Parameter stability}
+
+We estimate the model separately on the two halves of the sample and compare the means with $z = (\hat\mu_1 - \hat\mu_2)/\sqrt{SE_1^2 + SE_2^2}$.
 
 \begin{table}[H]
 \centering
 \begin{tabular}{lcc}
 \toprule
-Sottocampione & $\hat\theta$ & SE \\
+Sub-sample & $\hat\mu$ & Std.\ error \\
 \midrule
-2000-01 -- 2013-05 & $0{,}247$ & $0{,}096$ \\
-2013-06 -- 2026-10 & $0{,}298$ & $0{,}099$ \\
+September 2002 -- September 2014 & $0.443$ & $0.162$ \\
+October 2014 -- November 2026 & $0.107$ & $0.154$ \\
 \midrule
-Differenza & $z = -0{,}37$ & p-value $0{,}71$ \\
+Difference & $z = 1.50$ & $p = 0.13$ \\
 \bottomrule
 \end{tabular}
+\caption{Stability of the mean return across the two halves of the sample.}
 \end{table}
 
-La differenza non è significativa: $\theta$ è \textbf{stabile} attraverso regimi molto diversi (crisi del 2008, tassi vicini allo zero, rialzo del 2022). È coerente con la spiegazione della sezione 4: l'MA(1) dipende dal modo in cui i dati sono costruiti (medie mensili), non dalla fase del ciclo.
+The mean return falls from $0.44\%$ to $0.11\%$ per month, but the difference is \textbf{not significant}: one constant mean is adequate for the whole sample.
 
-%=====================================================================
-\section{Valutazione fuori campione}\label{sec:oos}
+%======================================================================
+\section{Forecast evaluation}
 
-Le ultime 64 osservazioni (da 2021-07, il 20\% del campione, che comprende il rialzo dei tassi del 2022) sono previste \textbf{a un passo con origine mobile}: per ogni mese il modello è ristimato su tutti i dati precedenti. Metriche:
-\[
-RMSE = \sqrt{\tfrac1n\textstyle\sum e_t^2}, \qquad MAE = \tfrac1n\textstyle\sum |e_t|,
-\]
-la \textbf{copertura} degli intervalli al 95\% (quota di dati veri dentro l'intervallo) e il test di \textbf{Diebold-Mariano},
-\[
-d_t = e_{1,t}^2 - e_{2,t}^2, \qquad DM = \frac{\bar d}{\sqrt{\hat\sigma^2_{LR}(d)/n}} \sim N(0,1),
-\]
-con $H_0$: stesso errore quadratico atteso ($DM < 0$: il modello 1 prevede meglio).
+\subsection{Out-of-sample comparison}\label{sec:oos}
+
+The last 58 observations (20\% of the sample, from February 2022, a period that starts with the largest bond-market fall in the sample) are forecast \emph{one step ahead with an expanding window}: every month each model is re-estimated on all previous data. We compare the forecasts with
+\begin{equation}
+\mathrm{RMSE} = \sqrt{\frac{1}{n}\sum_t e_t^2}, \qquad \mathrm{MAE} = \frac{1}{n}\sum_t |e_t|,
+\end{equation}
+with the \emph{coverage} of the 95\% intervals (share of actual values inside the interval) and with the Diebold--Mariano test,
+\begin{equation}
+d_t = e_{1,t}^2 - e_{2,t}^2, \qquad \mathrm{DM} = \frac{\bar d}{\sqrt{\hat\sigma^2_{LR}(d)/n}} \;\sim\; N(0,1),
+\end{equation}
+where $H_0$ is equal expected loss, $\mathrm{DM} < 0$ means that model 1 forecasts better, and the long-run variance uses $\lfloor n^{1/3}\rfloor$ lags. The test is repeated with the absolute error as loss.
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lcccc}
-\toprule
-Modello & RMSE & MAE & Copertura 95\% & RMSE / RMSE RW \\
-\midrule
-\textbf{ARIMA(0, 1, 1)} & $\mathbf{0{,}2086}$ & $\mathbf{0{,}1616}$ & \textbf{95,3\%} & $\mathbf{0{,}938}$ \\
-ARIMA(2, 1, 0) & $0{,}2087$ & $0{,}1610$ & 96,9\% & $0{,}938$ \\
-ARIMA(1, 1, 1) & $0{,}2093$ & $0{,}1622$ & 95,3\% & $0{,}941$ \\
-ARIMA(15, 1, 1) & $0{,}2188$ & $0{,}1676$ & 93,8\% & $0{,}984$ \\
-Random walk & $0{,}2225$ & $0{,}1733$ & 93,8\% & $1{,}000$ \\
-Random walk + drift & $0{,}2262$ & $0{,}1758$ & 92,2\% & $1{,}017$ \\
-\bottomrule
-\end{tabular}
-\caption{Previsioni a un passo fuori campione (64 mesi).}
-\end{table}
-
-\begin{itemize}
-\item L'ARIMA(0,\,1,\,1) ha l'RMSE più basso, circa il \textbf{6\% in meno del random walk}. Diebold-Mariano: $DM = -1{,}78$, p-value unilaterale $0{,}038$ (bilaterale $0{,}075$). Il guadagno è modesto, come ci si aspetta per un tasso di mercato, ma sistematico.
-\item ARIMA(2,\,1,\,0) e ARIMA(1,\,1,\,1) prevedono quasi allo stesso modo: descrivono la stessa dinamica a un ritardo con un parametro in più.
-\item L'ARIMA(15,\,1,\,1) prevede peggio dell'MA(1) ($DM = -1{,}93$, p-value unilaterale $0{,}027$): i parametri in eccesso adattano il rumore del campione (\textbf{sovradattamento}).
-\item Aggiungere il drift peggiora il random walk, coerentemente con il drift non significativo.
-\item La copertura dell'ARIMA(0,\,1,\,1) è 95,3\%: nonostante le code spesse, gli intervalli a un passo sono affidabili.
-\end{itemize}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.9\textwidth]{figures/fuori_campione.png}
-\caption{Previsioni a un passo fuori campione con intervallo al 95\%.}
-\end{figure}
-
-%=====================================================================
-\section{Previsione a 12 mesi}
-
-Con il modello stimato su tutti i dati, la previsione è ricorsiva: gli shock futuri sono posti a zero, quelli passati sostituiti dai residui. Per un ARIMA(0,\,1,\,1) senza drift:
-\[
-\hat y_{T+1} = y_T + \hat\theta\,\hat\varepsilon_T, \qquad \hat y_{T+h} = \hat y_{T+1} \ \ (h \ge 2).
-\]
-Sommando gli errori delle variazioni future, ogni shock $\varepsilon_{T+j}$ con $j < h$ pesa $1+\theta$ (una volta nel suo mese e $\theta$ volte nel successivo), tranne l'ultimo che pesa 1:
-\[
-Var(e_{T+h}) = \sigma^2\left[1 + (h-1)(1+\theta)^2\right],
-\]
-che cresce senza limite, come per ogni serie con radice unitaria.
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lcccc}
-\toprule
-Mese & $h$ & Previsione (\%) & SE & Intervallo al 95\% \\
-\midrule
-2026-11 & 1 & $5{,}145$ & $0{,}205$ & $[4{,}74;\ 5{,}55]$ \\
-2026-12 & 2 & $5{,}145$ & $0{,}338$ & $[4{,}48;\ 5{,}81]$ \\
-2027-01 & 3 & $5{,}145$ & $0{,}431$ & $[4{,}30;\ 5{,}99]$ \\
-2027-04 & 6 & $5{,}145$ & $0{,}634$ & $[3{,}90;\ 6{,}39]$ \\
-2027-10 & 12 & $5{,}145$ & $0{,}913$ & $[3{,}36;\ 6{,}93]$ \\
-\bottomrule
-\end{tabular}
-\caption{Previsioni dal modello stimato su tutto il campione.}
-\end{table}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\textwidth]{figures/previsione.png}
-\caption{Previsione a 12 mesi con intervallo al 95\%.}
-\end{figure}
-
-La previsione è di poco sopra l'ultimo dato (5{,}13\%), perché l'ultimo shock stimato è positivo ($\hat\varepsilon_T = 0{,}049$) e $\hat\theta$ ne trasmette una parte al mese successivo; poi resta piatta. A un anno l'intervallo al 95\% è largo circa $\pm1{,}8$ punti: con una radice unitaria e senza drift, quasi tutta l'informazione utile per prevedere il livello è nell'ultimo valore osservato.
-
-%=====================================================================
-\section{Verifica del codice}
-
-\subsection{Errori trovati e correzioni}
-
-\begin{center}
 \small
-\begin{tabular}{>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{5.9cm}>{\raggedright\arraybackslash}p{5.5cm}}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
 \toprule
-Dove & Problema & Correzione \\
+Model & RMSE & MAE & Cov.\ 95\% & RMSE/RW & DM, MSE ($p$) & DM, MAE ($p$) \\
 \midrule
-\texttt{LjungBox\_test} & \texttt{crit = chi2.cdf(q, dof)} è una probabilità, poi confrontata con $Q$: il test era sbagliato. & Valore critico $\chi^2_{dof,\,0.95}$ (\texttt{ppf}), p-value con \texttt{sf}; g.d.l.\ $m-p-q$ sui residui. \\
-\texttt{JarqueBera\_test} & Usava la variabile globale \texttt{model}, \texttt{get\_stats} senza parentesi e chiavi inesistenti: errore all'esecuzione. & Lavora sui residui con \texttt{skewness}/\texttt{kurtosis} di \texttt{metrics.py}, p-value $\chi^2_2$. \\
-\texttt{ARMA.train} & La parte MA era una regressione dei residui sui propri ritardi (un AR sui residui, non un MA); nessuna costante. & Hannan-Rissanen: AR lungo per stimare gli shock, poi OLS di $y_t$ su $y_{t-j}$ e $\tilde\varepsilon_{t-j}$. Aggiunti radici, pesi $\psi$, previsione, AIC/BIC. \\
-Scelta di $p$, $q$ & Ultimo ritardo significativo su 20, e \texttt{max(.,1)}: $p = 15$ per caso e ordini forzati $\ge 1$. & Primo ritardo non significativo meno uno, poi selezione con AIC/BIC su campione comune. \\
-\texttt{ACF\_test} & Bande $\pm1{,}96/\sqrt T$, valide solo sotto rumore bianco. & Bande di Bartlett. \\
-\texttt{ADF\_test} & AIC confrontato su campioni diversi per ogni ritardo; solo versione \texttt{'ct'}; valore critico asintotico. & Campione comune per l'AIC, versioni \texttt{'c'}/\texttt{'ct'}, valori critici di MacKinnon per il $T$ effettivo. \\
-\texttt{KPSS\_test} & Solo versione \texttt{'ct'}. & Aggiunta \texttt{'c'} (critico 0,463). \\
-Notebook & Serie scelta con \texttt{adf\_ok or kpss\_ok} (basta uno dei due test); confronto ARMA/RW con varianze residue di serie diverse. & Decisione con entrambi i test più test sul drift; confronto fuori campione con RMSE e Diebold-Mariano. \\
-\texttt{DW\_test} & Usato per accettare l'ARMA, con $d_L$, $d_U$ per $T\approx100$. & Sostituito dal Ljung-Box; DW solo indicativo. \\
-Trasformazione & Logaritmo di un tasso trattato come prezzo. & Livelli (varianza più stabile, sezione 1). \\
-\texttt{RandomWalk} & Calcolava la varianza di un coefficiente fissato a 1. & Drift opzionale, statistiche coerenti, previsione a $h$ passi. \\
-\texttt{dataset.py} & Serie di default \texttt{"dataset"} invece di \texttt{"GS10"}; parametro \texttt{path} ignorato nel salvataggio. & Corretti. \\
+\textbf{RW with drift} & \textbf{2.2912} & \textbf{1.8266} & \textbf{91.4\%} & \textbf{1.000} & & \\
+RW without drift & 2.2522 & 1.8122 & 91.4\% & 0.983 & $-1.09$ ($0.278$) & $-0.37$ ($0.713$) \\
+AR(1) & 2.2998 & 1.8378 & 89.7\% & 1.004 & $0.55$ ($0.585$) & $0.83$ ($0.405$) \\
+MA(1) & 2.3068 & 1.8453 & 87.9\% & 1.007 & $0.75$ ($0.453$) & $1.08$ ($0.282$) \\
+ARMA(1,\,1) & 2.3200 & 1.8555 & 86.2\% & 1.013 & $0.74$ ($0.458$) & $1.01$ ($0.314$) \\
+RW, 120-month window & 2.2727 & 1.8235 & 86.2\% & 0.992 & $-0.77$ ($0.441$) & $-0.11$ ($0.911$) \\
 \bottomrule
 \end{tabular}
-\end{center}
+\caption{One-step-ahead out-of-sample forecasts of $r_t$ (58 months). RW: random walk; Cov.: coverage of the 95\% intervals; DM compares each model with the random walk with drift.}
+\label{tab:oos}
+\end{table}
 
-{\sloppy Aggiunti inoltre: \texttt{Trend\_test} (drift/trend con errori HAC), \texttt{T\_test}, \texttt{Coefficient\_test}, \texttt{Stability\_test}, \texttt{DieboldMariano\_test}, la classe \texttt{ARIMA}, la funzione \texttt{rolling\_one\_step} e le metriche \texttt{rmse}, \texttt{mae}, \texttt{coverage}, \texttt{aic}, \texttt{bic}, \texttt{long\_run\_variance}.\par}
+\textbf{Findings.}
+\begin{itemize}
+\item All RMSEs are within 2\% of the benchmark and \textbf{no Diebold--Mariano test is significant}, with either loss. The AR(1), MA(1) and ARMA(1,\,1) forecast slightly \emph{worse} than the random walk with drift: their extra parameters only add estimation error.
+\item The random walk without drift is marginally the best because the test period starts with 2022, the worst year in the sample, when forecasting zero beat forecasting the positive historical mean. The cumulative loss shows that the gap is built almost entirely between February 2022 and early 2023 (Figure~\ref{fig:oos}): it is an effect of the period, not an exploitable dynamic.
+\item A 120-month rolling window lowers the RMSE by less than 1\%, but its coverage falls to 86\% because the variance is estimated on a calmer decade.
+\item The coverage of the benchmark is 91.4\% instead of 95\%: the test period is more volatile than the sample average (Section~\ref{sec:vol}), and constant-variance intervals are too narrow in turbulent months. Section~\ref{sec:mcfc} checks whether this shortfall is unusual.
+\end{itemize}
 
-\subsection{Confronto con \texttt{statsmodels}}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{out_of_sample.png}
+\caption{Forecasts of the random walk with drift with 95\% intervals (top) and cumulative squared-error difference of each model with respect to it (bottom).}
+\label{fig:oos}
+\end{figure}
+
+\subsection{Dynamic and static forecasts}
+
+On the log-price, the random walk with drift gives two kinds of forecast over the last 24 months (Figure~\ref{fig:dynstat}). The \emph{dynamic} forecast has a fixed origin and a growing horizon: it is a straight line with slope $\hat\mu$, and its interval widens like $\sqrt h$ because the error variance is $h\sigma^2$. The \emph{static} forecast is one step ahead and updated every month: it follows the price with a one-month lag, because the best forecast is the last value plus the drift. This is the picture of efficiency itself: the past adds nothing beyond the last price.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{dynamic_static.png}
+\caption{Dynamic (left) and static (right) forecasts of $p_t$ over the last 24 months.}
+\label{fig:dynstat}
+\end{figure}
+
+\subsection{Twelve-month forecast}\label{sec:fc12}
+
+With the model estimated on the full sample, the forecast of the log-price and its error variance are
+\begin{equation}
+\hat p_{T+h} = p_T + h\,\hat\mu, \qquad \mathrm{Var}(e_{T+h}) = h\,\hat\sigma^2,
+\end{equation}
+which grows without bound, as for any series with a unit root. On the price scale $\hat P_{T+h} = e^{\hat p_{T+h}/100}$ is the \emph{median} of the future price, and the 95\% interval
+\begin{equation}
+\Big[\,e^{(\hat p_{T+h} - 1.96\,\hat\sigma\sqrt h)/100},\; e^{(\hat p_{T+h} + 1.96\,\hat\sigma\sqrt h)/100}\,\Big]
+\end{equation}
+is asymmetric around it.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Month & $h$ & Forecast (USD) & 95\% interval \\
+\midrule
+December 2026 & 1 & 91.88 & [88.50,\ 95.40] \\
+February 2027 & 3 & 92.39 & [86.57,\ 98.59] \\
+May 2027 & 6 & 93.15 & [84.97,\ 102.12] \\
+November 2027 & 12 & 94.70 & [83.15,\ 107.84] \\
+\bottomrule
+\end{tabular}
+\caption{Price forecasts from the random walk with drift estimated on the full sample; last observed price 91.63.}
+\label{tab:fc12}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{forecast.png}
+\caption{Twelve-month forecast of the IEF price with 95\% interval.}
+\end{figure}
+
+At one year the forecast is 94.70 against a last price of 91.63: the expected gain is just the drift, about 3.3\%. The 95\% interval, from 83 to 108, is far wider than the expected return, as one expects in an efficient market.
+
+%======================================================================
+\section{Trading strategies and Monte Carlo validation}\label{sec:strategy}
+
+If the market is efficient in the weak form, no rule based on past prices should systematically beat the strategy implied by the best model. Since the ARMA(0,\,0) forecasts the same positive return $\hat\mu_t$ every month, its strategy is simply to stay invested.
+
+\subsection{Backtest}
+
+Each rule decides at the end of month $t-1$, with the data available then, whether to hold IEF in month $t$ ($w_t = 1$) or cash at zero return ($w_t = 0$):
+\begin{equation}
+r^{\,\mathrm{rule}}_t = w_t\, r_t - c\,|w_t - w_{t-1}|, \qquad c = 0.05\% \text{ per trade}.
+\end{equation}
+The rules are evaluated on the same 231 months, September 2007 -- November 2026; the first five years are used only for estimation.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llp{6.2cm}}
+\toprule
+Rule & Based on & Invested in month $t$ when \\
+\midrule
+Buy \& hold & best model, ARMA(0,\,0) & the forecast $\hat\mu_t$ is positive \\
+AR(1) timing & returns & the AR(1) forecast, re-estimated every month, is positive \\
+Trend SMA(12) & prices & the price is above its 12-month moving average \\
+\bottomrule
+\end{tabular}
+\caption{The three rules.}
+\end{table}
+
+The AR(1) is not the model chosen by the criteria: it is the natural challenger, the one that would exploit any autocorrelation. The 12-month moving average is a trend-following rule widely used by practitioners. Performance is measured by the annualised Sharpe ratio, $\mathrm{SR} = \sqrt{12}\,\bar r^{\,\mathrm{rule}}/s(r^{\,\mathrm{rule}})$, with cash at zero.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccccccc}
+\toprule
+Rule & Return/yr & Volatility & Sharpe & Max DD & Invested & Trades & Final value \\
+\midrule
+Buy \& hold & 3.00\% & 6.71\% & 0.441 & $-23.2\%$ & 100\% & 1 & 176.6 \\
+AR(1) timing & 2.80\% & 6.60\% & 0.418 & $-22.1\%$ & 99.1\% & 5 & 170.1 \\
+Trend SMA(12) & 2.56\% & 5.42\% & \textbf{0.467} & $-11.7\%$ & 69.3\% & 36 & 162.6 \\
+\bottomrule
+\end{tabular}
+\caption{Backtest, September 2007 -- November 2026. Max DD: maximum drawdown; final value of 100 invested.}
+\label{tab:perf}
+\end{table}
+
+\textbf{Findings.}
+\begin{itemize}
+\item \textbf{Buy and hold.} The ARMA(0,\,0) forecast is never negative after 2007, so the strategy of the best model is always invested and turns 100 into 177.
+\item \textbf{AR(1) timing.} It leaves the market only twice (December 2008 and October 2022), because $\hat\phi$ is almost zero and the forecast stays close to the mean; it earns less than buy and hold.
+\item \textbf{Trend SMA(12).} It is invested in 69\% of the months and earns less, but with lower volatility and half the maximum drawdown, mostly thanks to 2022, when it stayed out during the fall. Its Sharpe ratio is slightly higher: 0.467 against 0.441.
+\end{itemize}
+The question is whether a Sharpe advantage of $0.026$ is evidence of predictability or just luck.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{strategies.png}
+\caption{Value of 100 invested with each rule (top) and months in which each timing rule is invested (bottom).}
+\label{fig:strat}
+\end{figure}
+
+\subsection{Monte Carlo test}
+
+Under $H_0$ (efficiency) the returns are generated by the best model as estimated, $r_t = \hat\mu + \varepsilon_t$ with $\varepsilon_t \sim N(0, \hat\sigma^2)$, $\hat\mu = 0.2743$ and $\hat\sigma = 1.9147$. We simulate $N = 10{,}000$ histories of 291 months, apply exactly the same rules to each of them on the same 231 months, re-estimating the AR(1) every month, and record the Sharpe difference $\Delta\mathrm{SR}_i = \mathrm{SR}^{\,\mathrm{rule}}_i - \mathrm{SR}^{\,\mathrm{B\&H}}_i$. The Monte Carlo $p$-value is the share of simulated histories that do at least as well as IEF,
+\begin{equation}
+p = \frac{1 + \#\{i : \Delta\mathrm{SR}_i \ge \Delta\mathrm{SR}_{\mathrm{IEF}}\}}{N + 1}.
+\end{equation}
+The test is repeated with a bootstrap of the observed returns (drawn with replacement), which keeps their actual distribution and does not assume normality.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{llccccc}
+\toprule
+Simulation & Rule & $\Delta$SR of IEF & Mean $\Delta$SR & 95th percentile & Rule wins & $p$-value \\
+\midrule
+Normal & AR(1) timing & $-0.023$ & $-0.040$ & $0.035$ & 15.3\% & 0.488 \\
+Normal & Trend SMA(12) & $0.026$ & $-0.120$ & $0.110$ & 18.5\% & 0.142 \\
+Bootstrap & AR(1) timing & $-0.023$ & $-0.040$ & $0.035$ & 16.5\% & 0.488 \\
+Bootstrap & Trend SMA(12) & $0.026$ & $-0.119$ & $0.109$ & 18.1\% & 0.142 \\
+\bottomrule
+\end{tabular}
+\caption{Monte Carlo distribution of the Sharpe advantage over buy and hold under $H_0$ (10,000 histories each). ``Rule wins'': share of histories in which the rule beats buy and hold.}
+\label{tab:mc}
+\end{table}
+
+\textbf{Result.} Under $H_0$ the trend rule \emph{loses} 0.12 of Sharpe on average, yet it beats buy and hold by chance in 18\% of the efficient-market histories, and one history in seven does at least as well as IEF: $p = 0.14$, \textbf{not significant} at 5\%. For the AR(1) rule $p = 0.49$, the typical outcome of an efficient market. The normal and the bootstrap simulations give the same $p$-values, so the conclusion does not depend on the normality assumption (Figure~\ref{fig:mc}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{mc_sharpe.png}
+\caption{Distribution under $H_0$ of the Sharpe advantage of each rule, with the value observed for IEF.}
+\label{fig:mc}
+\end{figure}
+
+\subsection{Power of the test}
+
+A test that never rejects proves nothing. We simulate histories from an AR(1) with autocorrelation $\phi$ and the same mean and variance as the data, $c = \hat\mu(1-\phi)$ and $\sigma_\varepsilon = s\sqrt{1-\phi^2}$, and count how often the advantage of the AR(1) rule exceeds the 95th percentile obtained under $H_0$.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ccc}
+\toprule
+$\phi$ & Mean $\Delta$SR of the AR(1) rule & Power (reject efficiency at 5\%) \\
+\midrule
+0.1 & $-0.008$ & 22.5\% \\
+0.2 & $0.119$ & 68.5\% \\
+0.3 & $0.301$ & 94.5\% \\
+\bottomrule
+\end{tabular}
+\caption{Power of the Monte Carlo test against predictable returns (10,000 histories each).}
+\end{table}
+
+\textbf{Result.} With an autocorrelation of 0.2 the test rejects efficiency in 69\% of the histories, with 0.3 in 95\%. The autocorrelation estimated on the data is about 0.02: an exploitable predictability of a few tenths would have been detected.
+
+\subsection{Monte Carlo check of the forecasts}\label{sec:mcfc}
+
+\textbf{Coverage.} In Section~\ref{sec:oos} the 95\% intervals covered 91.4\% of the 58 test months. Repeating the same exercise (expanding-window estimates, intervals $\hat\mu \pm 1.96\,\hat\sigma$) on the 10,000 histories simulated under the model, the coverage averages 94.9\%, and a coverage of 91.4\% or lower occurs in 18\% of the histories. The observed shortfall is therefore not strong evidence against the model, although it is consistent with the volatility clusters of Section~\ref{sec:vol}.
+
+\textbf{Price paths.} We simulate 10,000 paths of the price over the next twelve months from the best model and compare their quantiles with the analytic interval of Section~\ref{sec:fc12}.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Month & Analytic 95\% interval & Monte Carlo 2.5\%--97.5\% & Probability of a loss \\
+\midrule
+December 2026 & [88.50,\ 95.40] & [88.50,\ 95.40] & 44.6\% \\
+February 2027 & [86.57,\ 98.59] & [86.64,\ 98.58] & 40.8\% \\
+May 2027 & [84.97,\ 102.12] & [85.15,\ 101.92] & 36.2\% \\
+November 2027 & [83.15,\ 107.84] & [83.11,\ 107.66] & 30.7\% \\
+\bottomrule
+\end{tabular}
+\caption{Simulated and analytic price intervals; the probability of a loss is the share of paths below the last price, 91.63.}
+\end{table}
+
+The simulated quantiles match the analytic interval, which validates the simulator. The simulation also gives what the formula does not give directly: despite the positive drift, the probability of ending the year with a loss is about 31\% (Figure~\ref{fig:mcprice}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{mc_price.png}
+\caption{Simulated price paths with their quantiles and the analytic 95\% interval.}
+\label{fig:mcprice}
+\end{figure}
+
+%======================================================================
+\section{Double check with statsmodels}\label{sec:check}
+
+To rule out implementation errors in our code, we recomputed the same quantities with the Python library \texttt{statsmodels} (functions \texttt{adfuller}, \texttt{kpss}, \texttt{acorr\_ljungbox}, \texttt{jarque\_bera}, the class \texttt{OLS} and the class \texttt{ARIMA}).
 
 \begin{table}[H]
 \centering
 \begin{tabular}{lcc}
 \toprule
-Quantità & Progetto & \texttt{statsmodels} \\
+Quantity & Our code & \texttt{statsmodels} \\
 \midrule
-ADF 'ct' su y & $-1{,}4528$ & $-1{,}4528$ \\
-ADF 'c' su $\Delta$y & $-12{,}3636$ & $-12{,}3636$ \\
-KPSS 'ct' su y & $0{,}8619$ & $0{,}8619$ \\
-KPSS 'c' su $\Delta$y & $0{,}4200$ & $0{,}4200$ \\
-Ljung-Box $\Delta$y, m=12 & $27{,}4494$ & $27{,}4494$ \\
-Jarque-Bera $\Delta$y & $83{,}1418$ & $83{,}1418$ \\
-theta ARIMA(0,1,1) & $0{,}3053$ & $0{,}2950$ \\
-SE theta & $0{,}0621$ & $0{,}0467$ \\
-sigma & $0{,}2054$ & $0{,}2051$ \\
-previsione h=1 & $5{,}1448$ & $5{,}1453$ \\
-SE previsione h=12 & $0{,}9128$ & $0{,}9045$ \\
+ADF \texttt{'c'} on $p_t$, $q = 0$ & $-2.0602$ & $-2.0602$ \\
+ADF \texttt{'c'} on $r_t$, $q = 0$ & $-16.8168$ & $-16.8168$ \\
+KPSS \texttt{'c'} on $p_t$ & $4.3832$ & $4.3832$ \\
+Ljung--Box on $r_t$, $m = 12$ & $8.0471$ & $8.0471$ \\
+Jarque--Bera on $r_t$ & $4.6079$ & $4.6079$ \\
+AR(1): constant & $0.2581$ & $0.2581$ \\
+AR(1): $\hat\phi$ & $0.0149$ & $0.0149$ \\
+AR(1): $SE(\hat\phi)$ & $0.0586$ & $0.0586$ \\
+MA(1): mean & $0.2745$ & $0.2745$ \\
+MA(1): $\hat\theta$ & $0.0180$ & $0.0181$ \\
 \bottomrule
 \end{tabular}
-\caption{Le statistiche dei test coincidono. Per l'ARIMA \texttt{statsmodels} usa la massima verosimiglianza esatta: $\hat\theta$ differisce di circa 0,01 e l'errore standard di Hannan-Rissanen è più grande (seconda regressione più corta, shock stimati).}
+\caption{Our implementation versus \texttt{statsmodels}.}
 \end{table}
 
-%=====================================================================
-\section{Conclusioni}
+\textbf{Findings.}
+\begin{itemize}
+\item \textbf{Test statistics} (ADF, KPSS, Ljung--Box, Jarque--Bera) and the AR(1) estimates coincide to the fourth decimal: for a pure AR model conditional maximum likelihood is OLS.
+\item \textbf{MA(1).} \texttt{statsmodels} uses exact maximum likelihood, which treats the first shock as unknown instead of zero, so $\hat\theta$ differs only at the fourth decimal.
+\end{itemize}
 
-\begin{enumerate}
-\item \textbf{Trasformazione.} GS10 è un tasso, non un prezzo: le variazioni in punti percentuali hanno varianza molto più stabile di quelle logaritmiche, quindi si modellano i livelli.
-\item \textbf{Stazionarietà.} ADF e KPSS concordano: livello con radice unitaria, variazioni stazionarie ($d = 1$), drift non significativo.
-\item \textbf{Dinamica.} Le variazioni non sono rumore bianco; ACF, PACF, AIC e BIC indicano un MA(1). La media mensile di un random walk giornaliero genera esattamente un MA(1) con $\theta = 2-\sqrt3$, compatibile con $\hat\theta = 0{,}305$.
-\item \textbf{Bontà.} $\theta$ significativo e stabile, modello invertibile, residui senza autocorrelazione; code spesse ma copertura fuori campione vicina al 95\%.
-\item \textbf{Previsione.} L'ARIMA(0,\,1,\,1) batte il random walk di circa il 6\% in RMSE e il modello ARMA(15,\,1) sovradattato della versione precedente.
-\end{enumerate}
+The two independent implementations therefore agree, which validates the code used for the analysis.
 
-\textbf{Limiti.} La varianza non è modellata (code spesse, periodi più volatili come il 2022): un modello GARCH sarebbe il passo successivo, fuori dal programma del corso. Il guadagno predittivo nasce dalla media mensile: su dati giornalieri il tasso sarebbe molto più vicino a un random walk puro.
+%======================================================================
+\section{Conclusions}
 
-\vspace{0.8em}
-{\small\textbf{Riferimento.} H.~Working (1960), \emph{Note on the Correlation of First Differences of Averages in a Random Chain}, Econometrica 28(4), 916--918.}
+\begin{itemize}
+\item IEF is a bond fund: its coupons are about 90\% of its return, so the analysis uses the adjusted close, a total-return price. With the plain close the drift would disappear.
+\item The ADF and KPSS tests agree that the log-price has a unit root and that the returns are stationary. The drift, $0.27\%$ a month, is significant and equals the coupon income.
+\item The returns are white noise: no autocorrelation up to lag 24, Ljung--Box $p$-values between $0.78$ and $0.87$, on the full sample and on the last five years. AIC, BIC and HQ all select the ARMA(0,\,0), i.e.\ the random walk with drift for the log-price; the AR(1), MA(1) and ARMA(1,\,1) add only noise.
+\item The squared returns are autocorrelated: volatility comes in clusters (RW3). The mean is unpredictable, the variance partly predictable; modelling it is left out, as GARCH is not part of the course.
+\item Out of sample no ARMA model beats the random walk: RMSEs within 2\% and no significant Diebold--Mariano test. The intervals cover 91\% instead of 95\%, a shortfall that occurs in 18\% of samples under the model.
+\item Neither timing rule beats the buy and hold implied by the best model beyond luck: Monte Carlo $p$-values $0.49$ (AR(1)) and $0.14$ (trend), with normal and bootstrap simulations, while the same test would detect an autocorrelation of $0.2$--$0.3$ in most histories.
+\item Overall, \textbf{the data are consistent with the weak form of market efficiency} for US Treasuries with 7 to 10 years to maturity: the only predictable parts are the mean, which is the coupon, and the variance.
+\end{itemize}
 
 \end{document}
