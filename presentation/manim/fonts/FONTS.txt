@@ -1,0 +1,2 @@
+IBM Plex Sans (IBM, github.com/IBM/plex) and Fira Math (github.com/firamath/firamath):
+both under the SIL Open Font License 1.1. The slides also embed JetBrains Mono (OFL 1.1).

@@ -1,6 +1,8 @@
 import numpy as np
+from scipy.optimize import least_squares
+
+from metrics import gaussian_loglik, information_criteria
 from statis import Stats
-from metrics import aic, bic
 
 
 def lag_matrix(x, lags, start):
@@ -22,145 +24,177 @@ class TimeSerie:
         self.X = None
         self.Y = None
         self.fitted = None
-        self.residuals = None
         self.stats = Stats()
 
     def next_row(self):
-        """Riga dei regressori per il periodo T+1 (di default l'ultima riga)."""
         return self.X[-1]
 
     def get_stats(self):
         if self.beta is None or self.fitted is None:
             raise ValueError("Model has not been trained yet. Please call 'train' first.")
-
-        stats = self.stats.compute_stats(
-            parameters=self.beta.shape[0],
+        return self.stats.compute_stats(
+            parameters=len(self.beta),
             X=self.X,
             Y=self.Y,
             predictions=self.fitted,
             X_new=self.next_row(),
         )
-        return stats
 
-    def train(self):
-        pass
+    def train(self, dataset):
+        raise NotImplementedError
 
 
 class ARMA(TimeSerie):
-    """ARMA(p, q) con costante, stimato con il metodo di Hannan-Rissanen (due OLS).
+    """ARMA(p, q):  y_t = c + phi_1 y_{t-1} + ... + phi_p y_{t-p} + e_t + theta_1 e_{t-1} + ... + theta_q e_{t-q}.
 
-    Passo 1: AR lungo di ordine m  ->  stima degli shock eps_t (non osservabili).
-    Passo 2: OLS di y_t su [1, y_{t-1..t-p}, eps_{t-1..t-q}].
+    Stima per massima verosimiglianza condizionata (gaussiana), come nelle slide: gli shock
+    precedenti l'inizio del campione sono posti a zero e si minimizza la somma dei quadrati
+    dei residui ricorsivi. Con q = 0 la soluzione coincide con l'OLS.
 
-    Con q = 0 il passo 1 non serve: e' un AR(p) stimato con OLS.
-    Le stime sono consistenti; per un controllo si confrontano con la massima
-    verosimiglianza di statsmodels nel notebook.
+    fixed: parametri fissati e non stimati, con i nomi 'const', 'ar1', ..., 'ma1', ...
+    Esempio: il random walk e' un AR(1) con radice unitaria, ARMA(1, 0, fixed={'ar1': 1.0}).
     """
 
-    def __init__(self, p, q, const=True, initial_ar=None):
+    def __init__(self, p, q, const=True, fixed=None):
         super().__init__()
-        self.p = p
-        self.q = q
-        self.const = const
-        self.initial_ar = initial_ar
+        self.p, self.q, self.const = p, q, const
+        self.fixed = dict(fixed or {})
+        self.names_all = (["const"] if const else []) + [f"ar{i}" for i in range(1, p + 1)] \
+            + [f"ma{j}" for j in range(1, q + 1)]
+        unknown = set(self.fixed) - set(self.names_all)
+        if unknown:
+            raise ValueError(f"Parametri fissati non presenti nel modello: {unknown}")
+        self.names = [n for n in self.names_all if n not in self.fixed]
 
-    # ----- costruzione del dataset (nome originale mantenuto) -----
-    def transform_dataset(self, y, lag):
-        n = len(y)
-        X = np.column_stack([y[lag - j:n - j] for j in range(1, lag + 1)])
-        return X, y[lag:]
+    @classmethod
+    def random_walk(cls, drift=True):
+        """y_t = mu + y_{t-1} + e_t  (AR(1) con phi = 1); senza drift se drift=False."""
+        return cls(1, 0, const=drift, fixed={"ar1": 1.0})
 
-    transfomr_dataset = transform_dataset
+    def __repr__(self):
+        fix = f", fixed={self.fixed}" if self.fixed else ""
+        return f"ARMA({self.p},{self.q}, const={self.const}{fix})"
 
-    def _design(self, y, eps, start):
-        cols = []
-        n = len(y) - start
-        if self.const:
-            cols.append(np.ones((n, 1)))
-        cols.append(lag_matrix(y, self.p, start))
-        if self.q > 0:
-            cols.append(lag_matrix(eps, self.q, start))
-        return np.hstack(cols)
+    # ------------------------------------------------------------------ parametri
+    def _full(self, free_values):
+        vals = dict(self.fixed)
+        vals.update(dict(zip(self.names, np.atleast_1d(free_values))))
+        c = float(vals.get("const", 0.0))
+        phi = np.array([vals[f"ar{i}"] for i in range(1, self.p + 1)], dtype=float)
+        theta = np.array([vals[f"ma{j}"] for j in range(1, self.q + 1)], dtype=float)
+        return c, phi, theta
 
-    # ----- stima -----
-    def train(self, dataset):
-        y = np.asarray(dataset, dtype=float).ravel()
-        self.y = y
-        T = len(y)
-        p, q = self.p, self.q
+    def params(self):
+        """Tutti i parametri (stimati e fissati) in un dizionario."""
+        vals = dict(self.fixed)
+        vals.update(dict(zip(self.names, self.beta)))
+        return {n: float(vals[n]) for n in self.names_all}
 
-        eps = None
-        if q > 0:
-            m = self.initial_ar or max(int(np.floor(np.log(T) ** 2)), 2 * max(p, q))
-            X1 = lag_matrix(y, m, m)
-            if self.const:
-                X1 = np.hstack([np.ones((T - m, 1)), X1])
-            b1 = ols(X1, y[m:])
-            eps = np.full(T, np.nan)
-            eps[m:] = y[m:] - X1 @ b1
-            self.m = m
-            start = m + q
-        else:
-            start = p
-
-        X = self._design(y, eps, start)
-        Y = y[start:]
-        beta = ols(X, Y) if X.shape[1] > 0 else np.empty(0)
-
-        self.start = start
-        self.X, self.Y, self.beta = X, Y, beta
-        self.fitted = X @ beta if X.shape[1] > 0 else np.zeros_like(Y)
-        self.residuals = self.Y - self.fitted
-
-        i = 0
-        self.c = float(beta[0]) if self.const else 0.0
-        i += int(self.const)
-        self.phi = beta[i:i + p]
-        self.theta = beta[i + p:i + p + q]
-
-        self.innovations = self._innovations(y)
-        valid = self.innovations[p:]
-        self.sigma2 = float(valid @ valid / (len(valid) - len(beta)))
-        return self.fitted
-
-    def _innovations(self, y):
-        """Shock ricostruiti in modo ricorsivo con i coefficienti finali:
-        e_t = y_t - c - sum phi_i y_{t-i} - sum theta_j e_{t-j}, con e_t = 0 per t < p."""
+    # ------------------------------------------------------------------ residui
+    @staticmethod
+    def _recursion(y, c, phi, theta, start):
+        """e_t = y_t - c - sum phi_i y_{t-i} - sum theta_j e_{t-j}, per t >= start; e_t = 0 prima."""
         T = len(y)
         e = np.zeros(T)
-        for t in range(self.p, T):
-            val = y[t] - self.c
-            for i in range(1, self.p + 1):
-                val -= self.phi[i - 1] * y[t - i]
-            for j in range(1, self.q + 1):
-                if t - j >= 0:
-                    val -= self.theta[j - 1] * e[t - j]
+        ar_part = y[start:] - c
+        if len(phi):
+            ar_part = ar_part - lag_matrix(y, len(phi), start) @ phi
+        if len(theta) == 0:
+            e[start:] = ar_part
+            return e
+        q = len(theta)
+        for i, t in enumerate(range(start, T)):
+            val = ar_part[i]
+            for j in range(1, q + 1):
+                val -= theta[j - 1] * e[t - j]
             e[t] = val
         return e
 
-    def next_row(self):
-        row = []
-        if self.const:
-            row.append(1.0)
-        row += [self.y[-i] for i in range(1, self.p + 1)]
-        row += [self.innovations[-j] for j in range(1, self.q + 1)]
-        return np.array(row)
+    def _hannan_rissanen(self, y, start):
+        """Valori iniziali: AR lungo per stimare gli shock, poi OLS su ritardi di y e degli shock."""
+        T = len(y)
+        m = max(int(np.floor(np.log(T) ** 2)), 2 * max(self.p, self.q), 1)
+        X1 = np.hstack([np.ones((T - m, 1)), lag_matrix(y, m, m)])
+        eps = np.zeros(T)
+        eps[m:] = y[m:] - X1 @ ols(X1, y[m:])
+        s = max(start, m + self.q)
+        cols = ([np.ones((T - s, 1))] if self.const else []) + [lag_matrix(y, self.p, s), lag_matrix(eps, self.q, s)]
+        b = ols(np.hstack(cols), y[s:])
+        full = dict(zip(self.names_all, b))
+        return np.array([full[n] for n in self.names])
 
-    # ----- proprieta' del modello -----
+    # ------------------------------------------------------------------ stima
+    def train(self, dataset, start=None):
+        """start: prima osservazione usata nella verosimiglianza (default p).
+        Per confrontare modelli con i criteri informativi usare lo stesso start per tutti."""
+        y = np.asarray(dataset, dtype=float).ravel()
+        self.y = y
+        s = max(self.p, start or 0)
+        self.start = s
+        k = len(self.names)
+
+        if k == 0:
+            beta = np.empty(0)
+            X = np.empty((len(y) - s, 0))
+        elif self.q == 0:
+            c0, phi0, _ = self._full(np.zeros(k))
+            offset = c0 + (lag_matrix(y, self.p, s) @ phi0 if self.p else 0.0)
+            cols = []
+            if "const" in self.names:
+                cols.append(np.ones(len(y) - s))
+            for i in range(1, self.p + 1):
+                if f"ar{i}" in self.names:
+                    cols.append(y[s - i:len(y) - i])
+            X = np.column_stack(cols)
+            beta = ols(X, y[s:] - offset)
+        else:
+            x0 = self._hannan_rissanen(y, s) if not self.fixed else np.zeros(k)
+
+            def resid(b):
+                c, phi, theta = self._full(b)
+                return self._recursion(y, c, phi, theta, s)[s:]
+
+            sol = least_squares(resid, x0, method="lm")
+            beta = sol.x
+            X = -sol.jac
+
+        self.beta = np.asarray(beta, dtype=float)
+        self.c, self.phi, self.theta = self._full(self.beta)
+        self.residuals_full = self._recursion(y, self.c, self.phi, self.theta, s)
+        self.residuals = self.residuals_full[s:]
+        self.Y = y[s:]
+        self.fitted = self.Y - self.residuals
+        self.X = X
+        self.nobs = len(self.Y)
+        self.sigma2 = float(self.residuals @ self.residuals / (self.nobs - k))
+        self.loglik = gaussian_loglik(self.residuals)
+        return self.fitted
+
+    def next_row(self):
+        full = {"const": 1.0}
+        full.update({f"ar{i}": self.y[-i] for i in range(1, self.p + 1)})
+        full.update({f"ma{j}": self.residuals_full[-j] for j in range(1, self.q + 1)})
+        return np.array([full[n] for n in self.names])
+
+    def information_criteria(self):
+        """k = parametri stimati della media + la varianza sigma^2."""
+        return information_criteria(self.loglik, len(self.names) + 1, self.nobs)
+
+    # ------------------------------------------------------------------ proprieta'
     def roots(self):
-        """Radici di 1 - phi_1 z - ... - phi_p z^p  e  1 + theta_1 z + ... + theta_q z^q."""
+        """Radici di 1 - phi_1 z - ... - phi_p z^p  e di  1 + theta_1 z + ... + theta_q z^q."""
         ar = np.roots(np.r_[-self.phi[::-1], 1.0]) if self.p > 0 else np.array([])
         ma = np.roots(np.r_[self.theta[::-1], 1.0]) if self.q > 0 else np.array([])
         return ar, ma
 
     def is_stationary(self):
-        return bool(np.all(np.abs(self.roots()[0]) > 1.0))
+        return bool(np.all(np.abs(self.roots()[0]) > 1.0 + 1e-8))
 
     def is_invertible(self):
-        return bool(np.all(np.abs(self.roots()[1]) > 1.0))
+        return bool(np.all(np.abs(self.roots()[1]) > 1.0 + 1e-8))
 
     def psi_weights(self, n):
-        """Pesi della forma MA(inf): psi_0 = 1, psi_j = theta_j + sum_i phi_i psi_{j-i}."""
+        """Pesi della forma MA(infinito): psi_0 = 1, psi_j = theta_j + sum_i phi_i psi_{j-i}."""
         psi = np.zeros(n)
         psi[0] = 1.0
         for j in range(1, n):
@@ -170,21 +204,13 @@ class ARMA(TimeSerie):
             psi[j] = val
         return psi
 
-    def information_criteria(self, burn=None):
-        """AIC e BIC sugli shock ricostruiti, scartando le prime `burn` osservazioni
-        (usare lo stesso burn per tutti i modelli confrontati)."""
-        burn = self.p if burn is None else burn
-        res = self.innovations[burn:]
-        k = len(self.beta)
-        return aic(res, k), bic(res, k)
-
-    # ----- previsione -----
+    # ------------------------------------------------------------------ previsione
     def forecast(self, h):
-        """Previsione ricorsiva: shock futuri = 0, shock passati = innovazioni stimate.
-        Varianza dell'errore a h passi: sigma^2 * sum_{j<h} psi_j^2."""
+        """Previsione dinamica a h passi: shock futuri = 0, shock passati = residui stimati.
+        Varianza dell'errore: sigma^2 * sum_{j<h} psi_j^2 (cresce senza limite con una radice unitaria)."""
         T = len(self.y)
         y_ext = list(self.y)
-        e_ext = list(self.innovations)
+        e_ext = list(self.residuals_full)
         for k in range(h):
             t = T + k
             val = self.c
@@ -194,144 +220,60 @@ class ARMA(TimeSerie):
                 val += self.theta[j - 1] * e_ext[t - j]
             y_ext.append(val)
             e_ext.append(0.0)
-        mean = np.array(y_ext[T:])
         psi = self.psi_weights(h)
-        var = self.sigma2 * np.cumsum(psi**2)
-        return mean, var
+        return np.array(y_ext[T:]), self.sigma2 * np.cumsum(psi**2)
 
-
-class ARIMA(TimeSerie):
-    """ARIMA(p, d, q) con d in {0, 1}: ARMA(p, q) sulla serie differenziata d volte.
-    Con d = 1 la costante e' il drift (crescita media per periodo)."""
-
-    def __init__(self, p, d, q, const=True, initial_ar=None):
-        super().__init__()
-        if d not in (0, 1):
-            raise ValueError("Sono supportati solo d = 0 e d = 1.")
-        self.p, self.d, self.q = p, d, q
-        self.arma = ARMA(p, q, const=const, initial_ar=initial_ar)
-
-    def train(self, dataset):
-        y = np.asarray(dataset, dtype=float).ravel()
-        self.y = y
-        x = np.diff(y) if self.d == 1 else y
-        self.arma.train(x)
-        for attr in ("beta", "X", "Y", "fitted", "residuals", "innovations", "sigma2",
-                     "c", "phi", "theta", "start"):
-            setattr(self, attr, getattr(self.arma, attr))
-        return self.fitted
-
-    def get_stats(self):
-        return self.arma.get_stats()
-
-    def roots(self):
-        return self.arma.roots()
-
-    def information_criteria(self, burn=None):
-        return self.arma.information_criteria(burn)
-
-    def forecast(self, h):
-        """Previsione dei livelli: con d = 1 si risommano le differenze previste.
-        I pesi psi dei livelli sono le somme cumulate dei pesi della serie differenziata."""
-        mean_x, _ = self.arma.forecast(h)
-        psi = self.arma.psi_weights(h)
-        if self.d == 1:
-            mean = self.y[-1] + np.cumsum(mean_x)
-            psi = np.cumsum(psi)
-        else:
-            mean = mean_x
-        var = self.sigma2 * np.cumsum(psi**2)
-        return mean, var
-
-
-class RandomWalk(TimeSerie):
-    """y_t = y_{t-1} (+ drift) + eps_t. Previsione: ultimo valore (+ h * drift)."""
-
-    def __init__(self, drift=False):
-        super().__init__()
-        self.y = None
-        self.drift = drift
-        self.mu = 0.0
-        self.sigma2 = None
-
-    def train(self, dataset):
-        y = np.asarray(dataset, dtype=float).ravel()
-        self.y = y
-        self.mu = float(np.mean(np.diff(y))) if self.drift else 0.0
-        self.X = y[:-1].reshape(-1, 1)
-        self.Y = y[1:]
-        self.fitted = self.X[:, 0] + self.mu
-        self.beta = np.array([1.0])
-        self.residuals = self.Y - self.fitted
-        k = int(self.drift)
-        self.sigma2 = float(self.residuals @ self.residuals / (len(self.Y) - k))
-        return self.fitted
-
-    def get_stats(self):
-        # Il coefficiente di y_{t-1} e' fissato a 1 (non stimato): l'unico parametro
-        # eventualmente stimato e' il drift, con varianza sigma^2 / n.
-        n = len(self.Y)
-        par_var = self.sigma2 / n if self.drift else 0.0
-        return {
-            "residuals": self.residuals,
-            "residual_variance": self.sigma2,
-            "parameter_variance": np.array([[par_var]]),
-            "forecast_error_variance": self.sigma2 + par_var,
-        }
-
-    def forecast(self, h):
-        steps = np.arange(1, h + 1)
-        return self.y[-1] + self.mu * steps, self.sigma2 * steps
-
-    def generate(self, n_steps=100, y0=0.0, sigma=None, seed=None):
+    # ------------------------------------------------------------------ simulazione
+    def simulate(self, n, seed=None, sigma=None, y0=None, burn=100):
+        """Simula un percorso dal modello stimato con shock gaussiani.
+        Se il modello non e' stazionario (es. random walk) parte da y0 senza burn-in."""
         rng = np.random.default_rng(seed)
-        if sigma is not None:
-            std = float(sigma)
-        elif self.sigma2 is not None:
-            std = float(np.sqrt(self.sigma2))
-        else:
-            std = 1.0
-        drift_step = self.mu if self.drift else 0.0
-        eps = rng.normal(loc=drift_step, scale=std, size=n_steps)
-        return y0 + np.cumsum(eps)
-
-    def generate_2(self, n_steps = 100, y0=0.0, sigma=None, seed=None):
-        serie = np.array([])
-        if sigma is not None:
-            std = float(sigma)
-        elif self.sigma2 is not None:
-            std = float(np.sqrt(self.sigma2))
-        else:
-            std = 1.0
-        for i in range(n_steps):
-            y0 += self.mu + np.random.normal(0, np.sqrt(std))
-            serie = np.append(serie, y0)
-        return serie
+        sd = np.sqrt(self.sigma2) if sigma is None else float(sigma)
+        stationary = self.is_stationary()
+        b = burn if stationary else 0
+        m = max(self.p, self.q)
+        start_value = (self.y[0] if y0 is None else y0) if not stationary else (y0 or 0.0)
+        y = np.full(n + b + m, float(start_value))
+        e = rng.normal(0.0, sd, size=n + b + m)
+        e[:m] = 0.0
+        for t in range(m, n + b + m):
+            val = self.c + e[t]
+            for i in range(1, self.p + 1):
+                val += self.phi[i - 1] * y[t - i]
+            for j in range(1, self.q + 1):
+                val += self.theta[j - 1] * e[t - j]
+            y[t] = val
+        return y[b + m:]
 
 
-
-def rolling_one_step(build_model, y, n_test, z=1.96):
-    """Previsioni a un passo con origine mobile sulle ultime n_test osservazioni.
-    build_model() deve restituire un modello nuovo con train() e forecast()."""
+def static_forecasts(build_model, y, n_test, window=None, z=1.96):
+    """Previsioni statiche (a un passo) sulle ultime n_test osservazioni.
+    Per ogni t il modello e' ristimato sui dati fino a t-1: finestra crescente (window=None)
+    o mobile di lunghezza window. build_model() restituisce un modello nuovo."""
     y = np.asarray(y, dtype=float)
     T = len(y)
-    preds, lower, upper = [], [], []
+    pred, var = [], []
     for i in range(T - n_test, T):
         model = build_model()
-        model.train(y[:i])
-        mean, var = model.forecast(1)
-        preds.append(mean[0])
-        lower.append(mean[0] - z * np.sqrt(var[0]))
-        upper.append(mean[0] + z * np.sqrt(var[0]))
+        model.train(y[:i] if window is None else y[i - window:i])
+        m, v = model.forecast(1)
+        pred.append(m[0])
+        var.append(v[0])
+    pred, sd = np.array(pred), np.sqrt(var)
     actual = y[T - n_test:]
-    preds = np.array(preds)
-    return actual, preds, actual - preds, np.array(lower), np.array(upper)
+    return {"actual": actual, "pred": pred, "error": actual - pred,
+            "lower": pred - z * sd, "upper": pred + z * sd}
 
 
-if __name__ == "__main__":
-    from dataset import load
-
-    y = load().values
-    model = ARIMA(0, 1, 1, const=False)
-    model.train(y)
-    print(model.beta, model.forecast(3))
+def dynamic_forecasts(build_model, y, n_test, z=1.96):
+    """Previsione dinamica sulle ultime n_test osservazioni: modello stimato fino a T - n_test
+    e previsione a 1, 2, ..., n_test passi dalla stessa origine."""
+    y = np.asarray(y, dtype=float)
+    T = len(y)
+    model = build_model()
+    model.train(y[:T - n_test])
+    pred, var = model.forecast(n_test)
+    sd = np.sqrt(var)
+    actual = y[T - n_test:]
+    return {"actual": actual, "pred": pred, "error": actual - pred,
+            "lower": pred - z * sd, "upper": pred + z * sd}
