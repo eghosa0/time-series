@@ -1,12 +1,3 @@
-"""Manim scenes of the presentation (random walk, Dickey-Fuller, Monte Carlo).
-
-Text and formulas are set with Typst, so no LaTeX is needed:
-    pip install "manim[typst]"
-    manim -r 1920,1080 --fps 30 scenes.py RandomWalk DickeyFuller MonteCarlo
-
-Every number comes from the project code (dataset.py, models.py, strategy.py) one folder up.
-Fonts (IBM Plex Sans, Fira Math) are in fonts/, under the SIL Open Font License.
-"""
 import os
 import sys
 import warnings
@@ -65,8 +56,6 @@ years = df.index.year + (df.index.month - 1) / 12
 
 # ======================================================================
 class RandomWalk(Scene):
-    """Observed log-price against random walks simulated from the estimated model."""
-
     def construct(self):
         rw = ARMA.random_walk(drift=True)
         rw.train(p)
@@ -123,10 +112,7 @@ class RandomWalk(Scene):
 
 # ======================================================================
 class DickeyFuller(Scene):
-    """Why the unit-root test needs its own critical values."""
-
     def construct(self):
-        # Dickey-Fuller distribution of tau (regression with a constant, T = 291) by simulation
         rng = np.random.default_rng(7)
         N, T = 40_000, len(p) - 1
         e = rng.normal(size=(N, T + 1))
@@ -194,8 +180,6 @@ class DickeyFuller(Scene):
 
 # ======================================================================
 class MonteCarlo(Scene):
-    """Monte Carlo validation of the trend rule, then the power check."""
-
     def construct(self):
         best = ARMA(0, 0)
         best.train(r)
@@ -226,7 +210,7 @@ class MonteCarlo(Scene):
         n = ValueTracker(1)
 
         def bars_for(data, count, color, opacity=0.85):
-            top = np.histogram(data, bins=bins)[0].max()      # heights scaled to the final histogram
+            top = np.histogram(data, bins=bins)[0].max()
             h, _ = np.histogram(data[:count], bins=bins)
             g = VGroup()
             for k, hk in enumerate(h):
