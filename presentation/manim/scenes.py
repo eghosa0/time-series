@@ -11,9 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, PROJECT)
 
-from dataset import load                       # noqa: E402
-from models import ARMA                        # noqa: E402
-import strategy as st                          # noqa: E402
+from presentation.scripts.dataset import load                       # noqa: E402
+from presentation.scripts.models import ARMA                        # noqa: E402
+import presentation.scripts.strategy as st                          # noqa: E402
 
 # ---------------------------------------------------------------- look
 BG = "#1C2230"

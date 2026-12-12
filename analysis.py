@@ -3,9 +3,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from metrics import annualize, coverage, mae, rmse
-from models import ARMA
-from tests import (ADF_test, DieboldMariano_test, JarqueBera_test, KPSS_test, LjungBox_test,
+from presentation.scripts.metrics import annualize, coverage, mae, rmse
+from presentation.scripts.models import ARMA
+from presentation.scripts.tests import (ADF_test, DieboldMariano_test, JarqueBera_test, KPSS_test, LjungBox_test,
                    Moments_test, Stability_test, T_test)
 
 

@@ -1,7 +1,7 @@
 import numpy as np
 from scipy import stats
 
-from metrics import kurtosis, long_run_variance, newey_west_lags, skewness
+from presentation.scripts.metrics import kurtosis, long_run_variance, newey_west_lags, skewness
 
 ADF_COEF = {
     "n": (-1.94100, -0.2686, -3.365, 31.223),

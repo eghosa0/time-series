@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import stats
 
-from tests import ACF_test, PACF_test, ljung_box_pvalues
+from presentation.scripts.tests import ACF_test, PACF_test, ljung_box_pvalues
 
 FIG_DIR = "figures"
 plt.rcParams.update({"figure.dpi": 100, "axes.grid": True, "grid.alpha": 0.3, "font.size": 10})
@@ -263,7 +263,7 @@ def plot_price_forecast(dates, price, fc_table, history=60, name="previsione_pre
 # ----------------------------------------------------------------------
 def plot_equity_curves(dates, r, positions, cost=0.05, name="strategie"):
     """Valore di 100 investiti con ogni strategia e mesi in cui ciascuna e' investita."""
-    from strategy import backtest, wealth
+    from presentation.scripts.strategy import backtest, wealth
 
     fig, axes = plt.subplots(2, 1, figsize=(12, 6), sharex=True, gridspec_kw={"height_ratios": [3, 1]})
     for label, pos in positions.items():

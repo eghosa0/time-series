@@ -1,8 +1,8 @@
 import numpy as np
 from scipy.optimize import least_squares
 
-from metrics import gaussian_loglik, information_criteria
-from statis import Stats
+from presentation.scripts.metrics import gaussian_loglik, information_criteria
+from presentation.scripts.statis import Stats
 
 
 def lag_matrix(x, lags, start):
